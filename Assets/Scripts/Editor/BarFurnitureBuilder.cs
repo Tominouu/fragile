@@ -86,12 +86,12 @@ namespace Fragile.EditorTools
             l.Add(new Item("Ottoman_01", "Pouf", Kind.Floor, 4.45f, 6.55f, 30f, S(0.8f)));
             l.Add(new Item("ceiling_fan", "Ventilateur", Kind.Hanging, 0.9f, 6.35f, 15f, S(1f)));
 
-            // Couloirs ouest et est : bancs sous le tableau et sous l'horloge, guéridon fleuri sous le portrait, ukulélé.
+            // Couloirs ouest et est : bancs sous le tableau et sous l'horloge, guéridon fleuri sous le portrait, ukulélé (à droite du distributeur, accessible).
             l.Add(new Item("painted_wooden_bench", "Banc", Kind.Floor, -4.71f, 1.68f, 90f, S(1f)));
             l.Add(new Item("painted_wooden_bench", "Banc", Kind.Floor, 4.71f, 1.68f, -90f, S(1f)));
             l.Add(new Item("side_table_01", "Guéridon", Kind.Floor, 4.72f, -1.65f, -90f, S(1f)));
             l.Add(new Item("potted_plant_04", "Plante de table", Kind.OnTop, 4.72f, -1.65f, 40f, S(1.2f)));
-            l.Add(new Item("Ukulele_01", "Ukulélé", Kind.Wall, WallE, 6.15f, -90f, S(1.3f), 1.45f));
+            l.Add(new Item("Ukulele_01", "Ukulélé", Kind.Wall, WallE, 4.25f, -90f, S(1.3f), 1.45f));
 
             // Entrée (porte de sortie au mur ouest, voir BarRoomFinish) : ardoise du menu, extincteur.
             l.Add(new Item("standing_chalkboard_01", "Ardoise", Kind.Floor, -4.45f, -2.8f, 70f, S(1f)));

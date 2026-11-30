@@ -151,8 +151,14 @@ MonoBehaviour:
   m_BarScene: Bar
   m_ViewPoint: {fileID: 0}
   m_Skippable: 1
+  m_KeepWreckedBar: 1
   m_OverlayShader: {fileID: 4800000, guid: cc1657ca25ef045e09b3945312c7caec, type: 3}
   m_UnlitShader: {fileID: 4800000, guid: 381cdeeef7c9e44cc9aa4518bb8d0b09, type: 3}
+  m_TvClip: {fileID: 0}
+  m_IntroLength: 25
+  m_VideoGoalAt: 10.7
+  m_VideoRageAt: 11.4
+  m_TvVolume: 1
   m_HomeName: FRA
   m_AwayName: ADV
   m_HomeColor: {r: 0.78, g: 0.08, b: 0.1, a: 1}
@@ -173,12 +179,21 @@ MonoBehaviour:
   - {fileID: 919132149155446097, guid: 0d5f7eeb358fd49c389f07253fe57b3b, type: 3}
   m_ClientController: {fileID: 9100000, guid: 400ad2fad5c2b458ab8201ff910fdddc, type: 2}
   m_MaxClients: 18
+  m_Opening: 1
+  m_CloseUp: 0.75
+  m_CloseHold: 7.5
+  m_PullBack: 2.5
   m_FadeIn: 2.5
   m_ChanceAt: 5
   m_GoalAt: 12
   m_EndAt: 18
   m_BlackHold: 1.2
   m_FadeToBar: 2
+  m_GameplayDuration: 300
+  m_PhoneScreen: {fileID: 0}
+  m_PhoneVideo: {fileID: 0}
+  m_PhoneDuration: 8
+  m_QuitAtEnd: 1
   m_CrowdClip: {fileID: 0}
   m_WhistleClip: {fileID: 0}
   m_HeartClip: {fileID: 0}
