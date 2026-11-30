@@ -15,7 +15,7 @@ namespace Fragile.EditorTools
         const string Folder = "Assets/Bar/TV";
         const float ScreenW = 1.10f, ScreenH = 0.62f;   // ~50 pouces
         const float Bezel = 0.018f, Depth = 0.055f;
-        const float CenterY = 2.27f;                     // bas de l'écran vers 1,95 m
+        const float CenterY = 2.57f;                     // bas des boîtiers vers 2,24 m : on passe dessous sans s'y cogner (casque)
         const float Offset = 0.60f;                      // distance du centre du bloc à chaque écran
 
         [MenuItem("Fragile/Ajouter les télés au-dessus du comptoir")]
