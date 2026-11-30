@@ -52,9 +52,9 @@ namespace Fragile.UI
         CanvasGroup m_Group;
         Image m_Tag;
         TextMeshProUGUI m_TagText, m_Text;
-        Transform m_Marker, m_Thread;
-        // Flèche en hauteur, au-dessus des têtes : visible de partout dans le bar ; un fil la relie à la cible.
-        const float MarkerHeight = 2.35f;
+        Transform m_Marker;
+        // Flèche en hauteur, au-dessus des têtes : visible de partout dans le bar.
+        const float MarkerHeight = 1.9f;
         AudioSource m_Ding;
 
         // ------------------------------------------------------------------ création
@@ -234,22 +234,13 @@ namespace Fragile.UI
             m_Marker.gameObject.SetActive(target != null);
             if (target == null) return;
             var bounds = Bounds(target);
-            // Flèche en hauteur (2,35 m) au-dessus de la cible, reliée à elle par un fil ;
-            // sous l'objet s'il est déjà en hauteur (télés), pointée vers le haut.
+            // Flèche en hauteur (1,90 m) au-dessus de la cible ; sous l'objet s'il est déjà en hauteur (télés), pointée vers le haut.
             bool below = bounds.max.y > 2.5f;
             float bob = Mathf.Sin(Time.time * 2.6f) * 0.04f;
             float top = bounds.max.y + 0.04f;
             var tip = below ? new Vector3(bounds.center.x, bounds.min.y - 0.25f + bob, bounds.center.z)
                             : new Vector3(bounds.center.x, Mathf.Max(MarkerHeight, top + 0.3f) + bob, bounds.center.z);
             m_Marker.position = tip;
-            float length = tip.y - top;
-            bool thread = !below && length > 0.1f;
-            if (m_Thread.gameObject.activeSelf != thread) m_Thread.gameObject.SetActive(thread);
-            if (thread)
-            {
-                m_Thread.SetPositionAndRotation(new Vector3(tip.x, top + length / 2f, tip.z), Quaternion.identity);
-                m_Thread.localScale = new Vector3(0.008f, length / 2f, 0.008f);
-            }
             var toHead = Vector3.ProjectOnPlane(head.position - m_Marker.position, Vector3.up);
             if (toHead.sqrMagnitude > 1e-4f) m_Marker.rotation = Quaternion.LookRotation(-toHead, Vector3.up) * Quaternion.Euler(0f, 0f, below ? 180f : 0f);
         }
@@ -403,8 +394,7 @@ namespace Fragile.UI
         // ------------------------------------------------------------------ flèche et son
 
         /// <summary>
-        /// Flèche rouge pointée vers le bas (deux branches d'un chevron, ~20 cm), non éclairée, et fil fin qui descend
-        /// jusqu'à la cible. Pointe de la flèche = origine.
+        /// Flèche rouge pointée vers le bas (deux branches d'un chevron, ~20 cm), non éclairée. Pointe de la flèche = origine.
         /// </summary>
         void BuildMarker()
         {
@@ -428,14 +418,6 @@ namespace Fragile.UI
                 r.sharedMaterial = mat;
                 r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             }
-            var thread = GameObject.CreatePrimitive(PrimitiveType.Cylinder).transform;
-            thread.name = "Fil";
-            Destroy(thread.GetComponent<Collider>());
-            thread.SetParent(root, false);
-            var tr = thread.GetComponent<MeshRenderer>();
-            tr.sharedMaterial = mat;
-            tr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            m_Thread = thread;
             m_Marker = root;
             root.gameObject.SetActive(false);
         }
