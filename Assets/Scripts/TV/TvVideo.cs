@@ -91,7 +91,8 @@ namespace Fragile.TV
 
         void Update()
         {
-            if (m_Audio != null) m_Audio.volume = m_Volume * (1f - m_Broken / (float)Mathf.Max(1, m_Screens.Length));
+            // La platine joue : la télé se tait.
+            if (m_Audio != null) m_Audio.volume = m_Volume * Fragile.Music.Turntable.tvGain * (1f - m_Broken / (float)Mathf.Max(1, m_Screens.Length));
             if (m_Material != null) m_Material.SetColor("_BaseColor", new Color(m_Brightness, m_Brightness, m_Brightness, 1f));
         }
 

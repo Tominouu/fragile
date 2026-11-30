@@ -59,6 +59,33 @@ namespace Fragile.Music
         float[] m_BarHeights;
 
         public bool isOn => m_On;
+
+        // ---- la télé se tait pendant la musique
+        static float s_MusicStart = -100f, s_LastMusic = -100f;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics() { s_MusicStart = s_LastMusic = -100f; }
+
+        /// <summary>
+        /// Volume à appliquer au son des télés (0..1) : il s'éteint en 0,4 s quand un disque joue,
+        /// et revient en 1 s quand la musique s'arrête.
+        /// </summary>
+        public static float tvGain
+        {
+            get
+            {
+                float now = Time.time;
+                if (now - s_LastMusic < 0.15f) return 1f - Mathf.Clamp01((now - s_MusicStart) / 0.4f);
+                return Mathf.Clamp01((now - s_LastMusic) / 1f);
+            }
+        }
+
+        static void MusicPlaying()
+        {
+            float now = Time.time;
+            if (now - s_LastMusic > 0.15f) s_MusicStart = now - 0.4f * (1f - tvGain);   // reprend la baisse là où elle en est
+            s_LastMusic = now;
+        }
         public Transform seat => m_Seat;
         public VinylRecord disc => m_Disc;
 
@@ -266,6 +293,7 @@ namespace Fragile.Music
                 m_Music.volume = m_Volume * m_Volume * m_MaxVolume;   // au carré : réglage naturel à l'oreille
             }
             else if (m_Music.isPlaying) { m_Music.Pause(); m_Paused = true; }
+            if (m_Music.isPlaying) MusicPlaying();
         }
 
         void SetBars()

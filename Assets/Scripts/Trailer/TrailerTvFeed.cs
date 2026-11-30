@@ -175,7 +175,8 @@ namespace Fragile.Trailer
                 alive++;
                 if (r.sharedMaterial != m_Material) r.sharedMaterial = m_Material;
             }
-            if (m_Audio != null) m_Audio.volume = Volume * Duck * m_Fade * alive / Mathf.Max(1, m_Screens.Count);
+            // La platine joue : la télé se tait (Fragile.Music.Turntable.tvGain).
+            if (m_Audio != null) m_Audio.volume = Volume * Duck * m_Fade * Fragile.Music.Turntable.tvGain * alive / Mathf.Max(1, m_Screens.Count);
             if (alive == 0 && m_Player != null && m_Player.isPlaying) m_Player.Stop();   // plus aucune télé
         }
 

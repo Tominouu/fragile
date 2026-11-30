@@ -88,8 +88,14 @@ namespace Fragile.Trailer
         Shader m_ScreenShader, m_OverlayShader;
         GameObject m_OverlayGo;
         VideoPlayer m_Player;
+        AudioSource m_PhoneAudio;
         RenderTexture m_VideoTexture;
         float m_Timer;
+        bool m_WorldSilenced;
+
+        // Le monde est mis en pause audio pendant le téléphone : on le rétablit à chaque lancement (Play suivant).
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetAudio() { AudioListener.pause = false; AudioListener.volume = 1f; }
 
         // ------------------------------------------------------------------ lancement
 
@@ -284,7 +290,8 @@ namespace Fragile.Trailer
             var raised = PhoneAt - PhoneFromPalm - HoldRot * m_R.PalmInCtrl;
             BuildPhone(raised);
 
-            // ... et le lève devant le regard.
+            // ... et le lève devant le regard ; pendant ce temps, tous les sons du jeu s'éteignent.
+            StartCoroutine(SilenceWorld(0.9f));
             yield return Move(m_R, raised, HoldRot, 1.0f);
             PhoneRaised?.Invoke();
 
@@ -301,7 +308,7 @@ namespace Fragile.Trailer
             CreateOverlay();
             for (float t = 0f; t < 1f; t += Time.deltaTime / 1.2f) { SetFade(Smooth(Mathf.Clamp01(t))); yield return null; }
             SetFade(1f);
-            if (m_Player != null) m_Player.Stop();
+            if (m_Player != null) m_Player.Stop();   // le reste du jeu reste muet jusqu'à la fin (rétabli dans OnDestroy)
             Debug.Log("[Fragile] Outro terminée : fin du jeu.");
             Finished?.Invoke();
             yield return Wait(1f);
@@ -311,6 +318,30 @@ namespace Fragile.Trailer
 #else
             Application.Quit();
 #endif
+        }
+
+        /// <summary>
+        /// Seul le téléphone doit s'entendre : fondu de tout le son du jeu, puis pause audio globale (musique, cœur,
+        /// télés, bruitages, y compris ceux qui démarreraient ensuite). Le son du téléphone ignore cette pause.
+        /// </summary>
+        IEnumerator SilenceWorld(float duration)
+        {
+            m_WorldSilenced = true;
+            for (float t = 0f; t < 1f; t += Time.deltaTime / duration)
+            {
+                AudioListener.volume = 1f - Smooth(Mathf.Clamp01(t));
+                yield return null;
+            }
+            AudioListener.pause = true;
+            AudioListener.volume = 1f;   // le volume global vaut aussi pour le téléphone : on le remet
+        }
+
+        void RestoreWorld()
+        {
+            if (!m_WorldSilenced) return;
+            m_WorldSilenced = false;
+            AudioListener.pause = false;
+            AudioListener.volume = 1f;
         }
 
         void CreateOverlay()
@@ -389,9 +420,21 @@ namespace Fragile.Trailer
                 m_Player.targetTexture = m_VideoTexture;
                 m_Player.aspectRatio = VideoAspectRatio.FitInside;
                 m_Player.skipOnDrop = true;
-                // Le son de la vidéo, dans les oreilles du joueur (non spatialisé).
-                m_Player.audioOutputMode = VideoAudioOutputMode.Direct;
-                if (Video.audioTrackCount > 0) { m_Player.EnableAudioTrack(0, true); m_Player.SetDirectAudioVolume(0, 1f); }
+                // Le son de la vidéo, dans les oreilles du joueur (non spatialisé) ; il continue pendant la pause
+                // audio du reste du jeu (SilenceWorld).
+                if (Video.audioTrackCount > 0)
+                {
+                    m_PhoneAudio = go.AddComponent<AudioSource>();
+                    m_PhoneAudio.playOnAwake = false;
+                    m_PhoneAudio.spatialBlend = 0f;
+                    m_PhoneAudio.ignoreListenerPause = true;
+                    m_PhoneAudio.priority = 0;
+                    m_Player.audioOutputMode = VideoAudioOutputMode.AudioSource;
+                    m_Player.controlledAudioTrackCount = 1;
+                    m_Player.EnableAudioTrack(0, true);
+                    m_Player.SetTargetAudioSource(0, m_PhoneAudio);
+                }
+                else m_Player.audioOutputMode = VideoAudioOutputMode.None;
                 m_Player.sendFrameReadyEvents = true;
                 m_Player.frameReady += FirstFrame;
                 m_Player.Prepare();
@@ -486,6 +529,7 @@ namespace Fragile.Trailer
 
         void OnDestroy()
         {
+            RestoreWorld();
             if (m_BodyMat != null) Destroy(m_BodyMat);
             if (m_ScreenMat != null) Destroy(m_ScreenMat);
             if (m_Overlay != null) Destroy(m_Overlay);
