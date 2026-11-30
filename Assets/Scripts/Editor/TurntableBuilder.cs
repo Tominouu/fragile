@@ -17,7 +17,7 @@ namespace Fragile.EditorTools
         const string Root = "Vinyl_Record_Player_Retro_Turntable_002";
         const string Part = "Vinyl Record Player Retro Turntable.";
         const string Folder = "Assets/Bar/Vinyle";
-        const string Song = "Assets/Resources/Musique/What_To_Do_AndME_Remix.mp3";
+        const string Song = "Assets/Resources/Musique/What To Do - &ME Remix.wav";
 
         // Panneau incliné à 45°, dans le repère de la platine : T monte le long du panneau, N en sort.
         static readonly Vector3 N = new Vector3(0f, 1f, 1f).normalized, T = new Vector3(0f, 1f, -1f).normalized;
