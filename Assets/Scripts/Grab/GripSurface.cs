@@ -13,8 +13,10 @@ namespace Fragile.Grab
         [SerializeField] float m_EndMargin = 0.04f;
         [Tooltip("Axe long de l'objet, dans son repère local (batte : Z, bouteille debout : Y).")]
         [SerializeField] Vector3 m_LocalAxis = Vector3.forward;
-        [Tooltip("Maillages mesurés pour la prise (ex. poignée d'une arme). Vide = tout l'objet. L'axe passe par l'origine de l'objet.")]
+        [Tooltip("Maillages mesurés pour la prise (ex. poignée d'une arme). Vide = tout l'objet. L'axe passe par l'origine de l'objet (+ décalage ci-dessous).")]
         [SerializeField] Transform m_Source;
+        [Tooltip("Point de passage de l'axe dans le repère local, si la prise n'est pas centrée sur l'origine (ex. manche du ukulélé).")]
+        [SerializeField] Vector3 m_AxisOffset;
 
         [Header("Prise orientée (armes)")]
         [Tooltip("L'objet est toujours tenu de la même façon : sa direction de visée suit celle de la manette.")]
@@ -37,16 +39,19 @@ namespace Fragile.Grab
         public void SetLocalAxis(Vector3 axis) { m_LocalAxis = axis; m_Radius = null; }
 
         /// <summary>Monde -> repère de la surface (axe sur Z).</summary>
-        public Matrix4x4 worldToSurface => Matrix4x4.Rotate(ToZ) * transform.worldToLocalMatrix;
+        public Matrix4x4 worldToSurface => Matrix4x4.Rotate(ToZ) * Matrix4x4.Translate(-m_AxisOffset) * transform.worldToLocalMatrix;
+
+        /// <summary>Local -> repère de la surface.</summary>
+        Vector3 ToSurface(Vector3 local) => ToZ * (local - m_AxisOffset);
 
         /// <summary>Point de l'axe à la coordonnée z, en monde.</summary>
-        public Vector3 AxisPoint(float z) => transform.TransformPoint(Quaternion.Inverse(ToZ) * new Vector3(0f, 0f, z));
+        public Vector3 AxisPoint(float z) => transform.TransformPoint(m_AxisOffset + Quaternion.Inverse(ToZ) * new Vector3(0f, 0f, z));
 
         const int k_Bins = 96;
         float[] m_Radius;
         float m_ZMin, m_ZMax;
 
-        public Vector3 axisOrigin => transform.position;
+        public Vector3 axisOrigin => transform.TransformPoint(m_AxisOffset);
         public Vector3 axis => transform.TransformDirection(m_LocalAxis).normalized;
 
         /// <summary>Objet auquel accrocher les mains qui tiennent cette surface (par défaut : celui-ci).</summary>
@@ -64,13 +69,12 @@ namespace Fragile.Grab
             var filters = (m_Source != null ? m_Source : transform).GetComponentsInChildren<MeshFilter>(true);
             m_ZMin = float.MaxValue; m_ZMax = float.MinValue;
             var points = new System.Collections.Generic.List<Vector3>();
-            var toZ = ToZ;
             foreach (var mf in filters)
             {
                 if (mf.sharedMesh == null) continue;
                 foreach (var v in mf.sharedMesh.vertices)
                 {
-                    var p = toZ * transform.InverseTransformPoint(mf.transform.TransformPoint(v));
+                    var p = ToSurface(transform.InverseTransformPoint(mf.transform.TransformPoint(v)));
                     points.Add(p);
                     m_ZMin = Mathf.Min(m_ZMin, p.z); m_ZMax = Mathf.Max(m_ZMax, p.z);
                 }
@@ -114,7 +118,7 @@ namespace Fragile.Grab
         public float ClosestGripZ(Vector3 worldPoint)
         {
             if (m_Radius == null) Build();
-            float z = (ToZ * transform.InverseTransformPoint(worldPoint)).z;
+            float z = ToSurface(transform.InverseTransformPoint(worldPoint)).z;
             return Mathf.Clamp(z, m_ZMin + m_EndMargin, m_ZMax - m_EndMargin);
         }
 
@@ -122,7 +126,7 @@ namespace Fragile.Grab
         public float SignedDistance(Vector3 worldPoint)
         {
             if (m_Radius == null) Build();
-            return SignedDistanceLocal(ToZ * transform.InverseTransformPoint(worldPoint));
+            return SignedDistanceLocal(ToSurface(transform.InverseTransformPoint(worldPoint)));
         }
 
         /// <summary>Même chose pour un point déjà exprimé dans le repère de la surface (voir worldToSurface ; plus rapide en boucle).</summary>
