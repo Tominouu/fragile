@@ -52,6 +52,9 @@ namespace Fragile.Grab
             m_Body = GetComponent<Rigidbody>();
             m_Body.isKinematic = true;
             m_Body.interpolation = RigidbodyInterpolation.Interpolate;
+            // Détection continue : un objet tenu, tiré par la main passée derrière la porte, ne doit pas traverser
+            // sa vitre (fine) ; en mode discret, la détection continue des objets ne s'applique pas à un corps cinématique.
+            m_Body.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
             m_ClosedLocalRot = transform.localRotation;
             m_HingeLocalPos = transform.localPosition;
             m_Glass = GetComponentInChildren<GlassPane>();

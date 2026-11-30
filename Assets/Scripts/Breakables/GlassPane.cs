@@ -23,6 +23,8 @@ namespace Fragile.Breakables
         [SerializeField] GameObject m_FxPrefab;
         [SerializeField] AudioClip m_GlassClip;
 
+        const float MinThickness = 0.06f;   // épaisseur de la boîte de collision (repère local de la vitre)
+
         float m_Damage, m_LastHit = -10f;
         int m_CrackCount;
         bool m_Broken;
@@ -39,6 +41,9 @@ namespace Fragile.Breakables
         void Awake()
         {
             paneCollider = GetComponent<Collider>();
+            // Verre plus épais pour la physique que pour l'œil (6 cm) : un objet poussé contre ne passe pas au travers.
+            if (paneCollider is BoxCollider box && box.size.z < MinThickness)
+                box.size = new Vector3(box.size.x, box.size.y, MinThickness);
             if (m_GlassClip != null) m_GlassClip.LoadAudioData();
             BreakFx.Prewarm(m_FxPrefab, 1);
         }
@@ -48,6 +53,14 @@ namespace Fragile.Breakables
         {
             if (m_Broken || c.rigidbody == null || c.rigidbody.GetComponent<Debris>() != null) return false;
             float speed = c.relativeVelocity.magnitude;
+            // Objet tenu en main : on juge le coup à la vitesse réelle du geste. Appuyé doucement contre la vitre
+            // (main passée derrière), le suivi par vitesse pousse fort l'objet : ce n'est pas un coup.
+            var held = c.rigidbody.GetComponentInParent<Fragile.Grab.HandGripGrabInteractable>();
+            if (held != null)
+            {
+                float gesture = held.GestureSpeedAt(c.contactCount > 0 ? c.GetContact(0).point : c.rigidbody.worldCenterOfMass);
+                if (gesture >= 0f) speed = Mathf.Min(speed, gesture);
+            }
             var breaker = c.rigidbody.GetComponentInParent<Breaker>();
             float power = breaker != null ? speed * breaker.power : speed;
             if (power < m_MinSpeed || Time.time - m_LastHit < 0.12f) return false;

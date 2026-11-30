@@ -133,6 +133,18 @@ namespace Fragile.Grab
             }
         }
 
+        /// <summary>
+        /// Vitesse réelle, due au geste de la main (déplacement + rotation du poignet), d'un point de l'objet tenu.
+        /// À utiliser pour juger un choc : la vitesse du Rigidbody, elle, peut être énorme quand la main est passée
+        /// derrière un obstacle (le suivi par vitesse pousse l'objet pour la rattraper). -1 si l'objet n'est pas tenu.
+        /// </summary>
+        public float GestureSpeedAt(Vector3 worldPoint)
+        {
+            if (!isSelected || !m_Samples.TryGetValue(interactorsSelecting[0], out var list)) return -1f;
+            if (!EstimateThrow(list, out var v, out var w, out var handPos)) return -1f;
+            return (v + Vector3.Cross(w, worldPoint - handPos)).magnitude;
+        }
+
         /// <summary>Vitesse du geste : pente des moindres carrés sur la fenêtre, en gardant le geste le plus vif (fin de lancer).</summary>
         bool EstimateThrow(List<Sample> s, out Vector3 velocity, out Vector3 angular, out Vector3 handPos)
         {
