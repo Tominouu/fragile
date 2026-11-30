@@ -1,5 +1,8 @@
 # Trailer (intro du jeu)
 
+**Ouverture** : plan serré sur la télé (le match), puis la caméra recule jusqu'aux yeux du joueur. Pendant ce plan la vue
+est imposée (position et orientation) ; une fois arrivé à sa place, le joueur peut tourner la tête.
+
 Le joueur est assis au comptoir du bar et regarde la fin d'un match à la télé, les mains posées sur le comptoir.
 Son équipe (FRA) touche le poteau, l'adversaire marque (1-2), coup de sifflet final… et **le personnage pète un câble**.
 Le joueur ne contrôle plus que **sa tête** : ses mains (celles du personnage) agissent seules.
@@ -87,6 +90,8 @@ Puis dans Unity : **Fragile > Trailer > Vérifier la synchro avec le Bar**. Le r
 
 ## Réglages (objet `Trailer`, composant `TrailerDirector`)
 - **View Point** : force la place des yeux (un Transform placé dans la scène Trailer). Vide = choix automatique.
+- **Ouverture** : case à décocher pour la supprimer, serrage du plan (« Close Up »), durée du plan serré, du recul et
+  du passage à la vue libre. Le match continue pendant l'ouverture (l'occasion à 5 s tombe pendant le recul).
 - **Match** : noms et couleurs des équipes.
 - **Déroulé** : moments clés (occasion 5 s, but 12 s, sifflet 17 s, noir final 1,5 s…). La crise dure le temps de ses gestes (environ 15 s).
 - **Sons** : vides = générés par le code (`TrailerSynth`). On peut y glisser de vrais fichiers (droits vérifiés).

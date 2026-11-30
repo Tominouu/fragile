@@ -204,6 +204,9 @@ namespace Fragile.Trailer
 
         void Update() => Apply(Time.deltaTime);
 
+        /// <summary>Replace les mains après un déplacement du XR Origin dans la même image (ouverture du Trailer).</summary>
+        public void Refresh() => Apply(0f);
+
         void Apply(float dt)
         {
             if (m_L == null) return;
@@ -309,6 +312,18 @@ namespace Fragile.Trailer
             yield return Wait(0.12f);
         }
 
+        /// <summary>L'objet existe encore et n'a pas cassé (un objet cassé est désactivé puis détruit par Breakable).</summary>
+        static bool Alive(XRBaseInteractable item) => item != null && item.gameObject.activeInHierarchy;
+
+        /// <summary>L'objet tenu a cassé dans la main (il a heurté quelque chose pendant le geste) : la main se libère et revient.</summary>
+        IEnumerator Dropped(Arm a)
+        {
+            if (a.Interactor != null && a.Held != null) a.Interactor.EndManualInteraction();
+            a.Held = null;
+            yield return Move(a, Rest(a.Left) + Vector3.up * 0.12f, Fist(a.Left), 0.3f, Out);
+            Fingers(a, 1f, 1f);
+        }
+
         void Release(Arm a)
         {
             if (a.Held == null || a.Interactor == null) return;
@@ -401,9 +416,11 @@ namespace Fragile.Trailer
             // Armé derrière l'épaule...
             yield return Move(a, new Vector3(0.28f, 0.42f, -0.12f), Quaternion.Euler(-60f, -15f, 0f), 0.4f);
             yield return Wait(0.08f);
+            if (!Alive(item)) { yield return Dropped(a); yield break; }
             Effort?.Invoke(1f);
             // ... et lancé de toutes ses forces vers l'écran.
             yield return Move(a, new Vector3(0.12f, 0.35f, 0.5f), Quaternion.Euler(20f, -5f, 0f), 0.11f, In);
+            if (!Alive(item)) { yield return Dropped(a); yield break; }
             var rb = item.GetComponent<Rigidbody>();
             Release(a);
             var target = m_A.LookAt;
@@ -415,7 +432,7 @@ namespace Fragile.Trailer
                 yield return Wait(flight + 0.05f);
                 // Raté (l'objet est encore entier) : la télé encaisse quand même, l'objet éclate.
                 var tv = m_A.Screen != null ? m_A.Screen.GetComponentInParent<TvBreakable>() : null;
-                if (item != null && item.gameObject.activeInHierarchy)
+                if (Alive(item))
                 {
                     if (tv != null) tv.Hit(target, (target - m_A.Eye).normalized, 1f);
                     var br = item.GetComponent<Breakable>();
@@ -529,8 +546,10 @@ namespace Fragile.Trailer
 
             yield return Move(a, new Vector3(side * 0.24f, m_Top + clearance + 0.55f, m_Edge - 0.02f), Quaternion.Euler(-70f, 0f, 0f), 0.35f);
             yield return Wait(0.08f);
+            if (!Alive(item)) { yield return Dropped(a); yield break; }
             Effort?.Invoke(0.9f);
             yield return Move(a, new Vector3(side * 0.2f, m_Top + clearance, m_Edge + 0.16f), Quaternion.Euler(25f, 0f, 0f), 0.11f, In);
+            if (!Alive(item)) { yield return Dropped(a); yield break; }
 
             var rb = item.GetComponent<Rigidbody>();
             Release(a);
@@ -542,8 +561,8 @@ namespace Fragile.Trailer
             TrailerDirector.Haptic(a.Left, 0.9f, 0.12f);
             var p = World(new Vector3(side * 0.2f, m_Top, m_Edge + 0.16f));
             yield return Wait(0.12f);
-            var br = item != null ? item.GetComponent<Breakable>() : null;
-            if (br != null && br.gameObject.activeInHierarchy) br.Shot(p, Vector3.up, Vector3.down, 1f, 1f);   // sécurité
+            var br = Alive(item) ? item.GetComponent<Breakable>() : null;
+            if (br != null) br.Shot(p, Vector3.up, Vector3.down, 1f, 1f);   // sécurité
             Fragile.Mice.Mouse.ScareAll(p, 6f);
             yield return Move(a, Rest(a.Left) + Vector3.up * 0.12f, Fist(a.Left), 0.3f, Out);
             Fingers(a, 1f, 1f);

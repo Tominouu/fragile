@@ -20,7 +20,7 @@ namespace Fragile.EditorTools
         static readonly string[] LoopWords = { "idle", "sit", "talk", "run", "jog", "sprint", "walk", "loop" };
 
         // Changer ce numéro réimporte les modèles et animations concernés (réglages ci-dessous modifiés).
-        public override uint GetVersion() => 4;
+        public override uint GetVersion() => 5;
 
         // Après le convertisseur FBX d'URP : nos matériaux remplacent entièrement les siens.
         public override int GetPostprocessOrder() => 1000;
@@ -97,7 +97,9 @@ namespace Fragile.EditorTools
         /// <summary>
         /// Matériaux des clients construits ici, sans dépendre de la conversion automatique (qui pouvait laisser une opacité
         /// nulle : cheveux invisibles) : URP Lit, opaque, couleur blanche à 100 %, texture et normal map du FBX.
-        /// Cheveux, sourcils, cils : découpe alpha double face. Yeux : brillants.
+        /// Cheveux, sourcils, cils : découpe alpha double face. Yeux : brillants, et découpe alpha aussi : le globe
+        /// MakeHuman est recouvert d'une cornée dont la texture est transparente (pastille bleu pâle de brown_eye.png) ;
+        /// rendue opaque, elle cachait l'iris et la pupille (personnages « sans yeux »).
         /// </summary>
         void OnPreprocessMaterialDescription(MaterialDescription description, Material material, AnimationClip[] clips)
         {
@@ -132,13 +134,14 @@ namespace Fragile.EditorTools
             material.DisableKeyword("_ALPHAPREMULTIPLY_ON");
             material.SetShaderPassEnabled("DepthOnly", true);
             material.SetShaderPassEnabled("ShadowCaster", true);
-            material.SetOverrideTag("RenderType", hair ? "TransparentCutout" : "Opaque");
+            bool clip = hair || eye;
+            material.SetOverrideTag("RenderType", clip ? "TransparentCutout" : "Opaque");
             // ... avec découpe alpha pour les poils.
-            material.SetFloat("_AlphaClip", hair ? 1f : 0f);
-            material.SetFloat("_Cutoff", 0.35f);
-            if (hair) material.EnableKeyword("_ALPHATEST_ON"); else material.DisableKeyword("_ALPHATEST_ON");
+            material.SetFloat("_AlphaClip", clip ? 1f : 0f);
+            material.SetFloat("_Cutoff", eye ? 0.5f : 0.35f);
+            if (clip) material.EnableKeyword("_ALPHATEST_ON"); else material.DisableKeyword("_ALPHATEST_ON");
             material.SetFloat("_Cull", hair ? 0f : 2f);
-            material.renderQueue = hair ? (int)UnityEngine.Rendering.RenderQueue.AlphaTest : (int)UnityEngine.Rendering.RenderQueue.Geometry;
+            material.renderQueue = clip ? (int)UnityEngine.Rendering.RenderQueue.AlphaTest : (int)UnityEngine.Rendering.RenderQueue.Geometry;
             if (baseMap == null) Debug.LogWarning($"[Fragile] {Path.GetFileName(assetPath)} : matériau « {description.materialName} » sans texture.");
         }
     }

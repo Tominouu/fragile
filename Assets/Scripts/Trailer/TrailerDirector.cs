@@ -17,7 +17,8 @@ namespace Fragile.Trailer
     /// apparaît donc automatiquement dans le Trailer. Les points d'accroche (télés, tabourets, XR Origin) sont
     /// retrouvés par leurs noms à chaque lancement (<see cref="TrailerAnchors"/>).
     ///
-    /// Déroulé : noir -> assis au comptoir face à une télé, fin de match 1-1, mains posées sur le comptoir
+    /// Déroulé : noir -> plan serré sur une télé (fin de match 1-1), la caméra recule jusqu'aux yeux du joueur assis au
+    /// comptoir, mains posées devant lui ; à partir de là il peut tourner la tête
     /// -> occasion sur le poteau -> but adverse -> sifflet final -> le personnage pète un câble (<see cref="TrailerGhost"/> :
     /// le joueur ne contrôle plus que sa tête) : poings sur le comptoir, verres jetés dans la télé, il se lève, balaie le
     /// comptoir, prend la batte et casse tout -> coupure au noir sur le dernier coup -> le Bar est rechargé intact et
@@ -47,6 +48,18 @@ namespace Fragile.Trailer
         [SerializeField] RuntimeAnimatorController m_ClientController;
         [Tooltip("Nombre de clients (barman compris). Chacun ≈ 13 k triangles : à surveiller sur Quest.")]
         [SerializeField, Range(0, 30)] int m_MaxClients = 18;
+
+        [Header("Ouverture (plan serré sur la télé, puis recul jusqu'aux yeux du joueur)")]
+        [Tooltip("Décoché : le joueur est assis au comptoir dès la fin du noir, tête libre.")]
+        [SerializeField] bool m_Opening = true;
+        [Tooltip("Distance du plan serré = largeur de l'écran × cette valeur (plus petit = plus serré).")]
+        [SerializeField, Range(0.3f, 2f)] float m_CloseUp = 0.75f;
+        [Tooltip("Durée du plan serré avant le recul (s).")]
+        [SerializeField] float m_CloseHold = 3f;
+        [Tooltip("Durée du recul de la caméra jusqu'à la place du joueur (s).")]
+        [SerializeField] float m_PullBack = 4.5f;
+        [Tooltip("Durée du passage en douceur à la vue libre : la tête du joueur reprend la main (s).")]
+        [SerializeField] float m_Release = 1f;
 
         [Header("Déroulé (secondes depuis la fin du noir)")]
         [SerializeField] float m_FadeIn = 2.5f;
@@ -82,6 +95,13 @@ namespace Fragile.Trailer
         Vector3 m_EndEye, m_EndForward;
         float m_CrowdLevel = 1f, m_Rage;
 
+        // Ouverture : vue imposée (position ET orientation) tant que la caméra recule.
+        bool m_Locked, m_Releasing;
+        Vector3 m_LockPos, m_ClosePos;
+        Quaternion m_LockRot = Quaternion.identity;
+
+        const float MaxRage = 45f;   // la crise dure environ 15 s
+
         static readonly int FadeId = Shader.PropertyToID("_Fade"), VignetteId = Shader.PropertyToID("_Vignette");
 
         void Awake()
@@ -93,8 +113,8 @@ namespace Fragile.Trailer
             m_SkipAction.performed += _ => { if (m_Skippable && m_Running) m_Skip = true; };
         }
 
-        void OnEnable() => m_SkipAction?.Enable();
-        void OnDisable() => m_SkipAction?.Disable();
+        void OnEnable() { m_SkipAction?.Enable(); Application.onBeforeRender += ApplyLock; }
+        void OnDisable() { m_SkipAction?.Disable(); Application.onBeforeRender -= ApplyLock; }
         void OnDestroy() { m_SkipAction?.Dispose(); if (m_ScreenMat != null) Destroy(m_ScreenMat); }
 
         IEnumerator Start()
@@ -125,8 +145,16 @@ namespace Fragile.Trailer
 
             // 3) Dans le noir : installation sur le tabouret (le casque peut mettre un moment à donner sa position),
             //    puis le personnage prend la main sur les bras.
+            // Avec l'ouverture, la vue est déjà calée en plan serré sur l'écran (dans l'axe du regard depuis le tabouret).
+            var toEye = m_Anchors.Eye - m_Anchors.LookAt;
+            var viewRot = Quaternion.LookRotation(-toEye.normalized, Vector3.up);
+            m_ClosePos = m_Anchors.LookAt + toEye.normalized * Mathf.Min(CloseDistance(), toEye.magnitude);
             float black = 1.2f;
-            while (black > 0f) { Place(); black -= Time.deltaTime; yield return null; }
+            while (black > 0f)
+            {
+                if (m_Opening) LockView(m_ClosePos, viewRot); else Place();
+                black -= Time.deltaTime; yield return null;
+            }
             m_Ghost = gameObject.AddComponent<TrailerGhost>();
             if (!m_Ghost.Setup(m_Origin, m_Anchors)) { Destroy(m_Ghost); m_Ghost = null; }
             else
@@ -147,11 +175,19 @@ namespace Fragile.Trailer
             else Debug.Log("[Fragile] Trailer : pas de clients dans le bar (Fragile > Trailer > Préparer les clients du bar).");
 
             // 4) Le match.
-            float t = 0f;
-            bool chance = false, goal = false;
+            float t = 0f, open = m_Opening ? m_CloseHold + m_PullBack : 0f;
+            bool chance = false, goal = false, released = !m_Opening;
             while (t < m_EndAt && !m_Skip)
             {
                 t += Time.deltaTime;
+                // Ouverture : plan serré sur la télé, puis la caméra recule jusqu'aux yeux du joueur assis ; là seulement
+                // sa tête reprend la main.
+                if (t < open)
+                {
+                    float k = Mathf.SmoothStep(0f, 1f, (t - m_CloseHold) / Mathf.Max(m_PullBack, 0.01f));
+                    LockView(Vector3.Lerp(m_ClosePos, m_Anchors.Eye, k), viewRot);
+                }
+                else if (!released) { released = true; StartCoroutine(ReleaseView()); }
                 SetOverlay(1f - Mathf.SmoothStep(0f, 1f, t / m_FadeIn), 0f);
                 if (!chance && t >= m_ChanceAt) { chance = true; m_Match.Chance(); StartCoroutine(CrowdSwell(1.9f, 0.6f, 3f)); }
                 if (!goal && t >= m_GoalAt)
@@ -162,6 +198,7 @@ namespace Fragile.Trailer
                 KeepPlaced();
                 yield return null;
             }
+            m_Locked = false;
 
             if (!m_Skip)
             {
@@ -223,6 +260,8 @@ namespace Fragile.Trailer
                 SetOverlay(0f, Mathf.Lerp(0.2f, 0.55f, k) * (0.75f + 0.25f * pulse));
 
                 t += Time.deltaTime;
+                // Garde-fou : si la crise s'interrompt (erreur dans un geste), l'intro ne reste pas bloquée.
+                if (t > MaxRage) { Debug.LogWarning("[Fragile] Trailer : la crise ne s'est pas terminée, coupure forcée."); m_Final = true; }
                 KeepPlaced();
                 yield return null;
             }
@@ -401,9 +440,71 @@ namespace Fragile.Trailer
         /// </summary>
         void KeepPlaced()
         {
+            if (m_Locked || m_Releasing) return;
             var cam = m_Origin != null ? m_Origin.Camera : null;
             if (cam != null && Vector3.Distance(cam.transform.position, m_Anchors.Eye) > 0.45f)
                 m_Origin.MoveCameraToWorldLocation(m_Anchors.Eye);
+        }
+
+        // ------------------------------------------------------------------ ouverture
+
+        /// <summary>Distance du plan serré : l'écran remplit le regard.</summary>
+        float CloseDistance()
+        {
+            float width = 1.1f;
+            if (m_Anchors.Screen != null) { var s = m_Anchors.Screen.bounds.size; width = Mathf.Max(s.x, s.z, 0.3f); }
+            return Mathf.Max(0.35f, width * m_CloseUp);
+        }
+
+        /// <summary>Impose la vue (plan de cinéma) : la tête du joueur ne change rien tant que c'est verrouillé.</summary>
+        void LockView(Vector3 pos, Quaternion rot)
+        {
+            m_Locked = true; m_LockPos = pos; m_LockRot = rot;
+            ApplyLock();
+        }
+
+        /// <summary>Appliqué dans l'image et juste avant le rendu (le casque rafraîchit la pose de la tête à ce moment-là).</summary>
+        void ApplyLock()
+        {
+            if (!m_Locked || m_Origin == null || m_Origin.Camera == null) return;
+            var origin = m_Origin.transform;
+            var cam = m_Origin.Camera.transform;
+            var local = Quaternion.Inverse(origin.rotation) * cam.rotation;
+            origin.rotation = m_LockRot * Quaternion.Inverse(local);
+            origin.position += m_LockPos - cam.position;
+            if (m_Ghost != null) m_Ghost.Refresh();   // les mains restent posées sur le comptoir
+        }
+
+        /// <summary>
+        /// Fin du recul : le monde se remet d'aplomb en douceur et la tête du joueur reprend la main, les yeux à la place
+        /// du personnage, tourné vers la télé.
+        /// </summary>
+        IEnumerator ReleaseView()
+        {
+            m_Locked = false;
+            m_Releasing = true;
+            var origin = m_Origin.transform;
+            var from = origin.rotation;
+            // Cap du joueur dans son espace réel -> rotation d'aplomb qui le laisse face à l'écran.
+            var local = Quaternion.Inverse(from) * m_Origin.Camera.transform.rotation;
+            var head = Flat(local * Vector3.forward);
+            var want = Flat(m_Anchors.LookAt - m_Anchors.Eye);
+            var target = head.sqrMagnitude > 0.5f && want.sqrMagnitude > 0.5f
+                ? Quaternion.AngleAxis(Vector3.SignedAngle(head, want, Vector3.up), Vector3.up)
+                : Quaternion.Euler(0f, from.eulerAngles.y, 0f);
+            for (float u = 0f; u < 1f && m_Origin != null && m_Running; u += Time.deltaTime / Mathf.Max(m_Release, 0.01f))
+            {
+                origin.rotation = Quaternion.Slerp(from, target, Mathf.SmoothStep(0f, 1f, u));
+                m_Origin.MoveCameraToWorldLocation(m_Anchors.Eye);
+                if (m_Ghost != null) m_Ghost.Refresh();
+                yield return null;
+            }
+            if (m_Origin != null && m_Running)
+            {
+                origin.rotation = target;
+                m_Origin.MoveCameraToWorldLocation(m_Anchors.Eye);
+            }
+            m_Releasing = false;
         }
 
         // ------------------------------------------------------------------ création
