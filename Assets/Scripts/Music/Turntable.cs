@@ -3,22 +3,25 @@ using UnityEngine;
 namespace Fragile.Music
 {
     /// <summary>
-    /// Platine vinyle : un bouton lance ou arrête, un autre passe au morceau suivant, une molette règle le volume.
-    /// Les morceaux sont tous les sons du dossier Assets/Resources/Musique (ordre alphabétique) : il suffit d'y glisser des fichiers.
-    /// Le disque prend de la vitesse, le bras se pose sur le sillon et avance avec le morceau,
-    /// l'afficheur suit la musique ; à l'arrêt, le son ralentit comme un vrai plateau qu'on freine.
+    /// Platine vinyle manipulée comme une vraie :
+    /// - on pose un disque (<see cref="VinylRecord"/>) sur le plateau : le moteur démarre seul ;
+    /// - on saisit le bras (<see cref="TonearmHandle"/>) et on le pose sur le disque : l'endroit où tombe l'aiguille
+    ///   donne la position dans le morceau (bord = début, centre = fin).
+    /// Le son ne sort qu'avec un disque, aiguille posée, plateau à pleine vitesse, toujours à la hauteur exacte du morceau.
+    /// Le bouton rouge n'est qu'un voyant (moteur en marche) : on ne peut pas couper le son en l'effleurant. En fin de morceau le bras revient seul.
+    /// Une molette règle le volume ; l'afficheur suit la musique.
     /// </summary>
     public class Turntable : MonoBehaviour
     {
         [Header("Son")]
         [SerializeField] AudioSource m_Music;
-        [SerializeField] AudioSource m_Crackle;
         [SerializeField, Range(0f, 1f)] float m_MaxVolume = 0.9f;
-        [Tooltip("Dossier sous Resources d'où viennent les morceaux.")]
-        [SerializeField] string m_MusicFolder = "Musique";
 
-        [Header("Disque")]
+        [Header("Plateau")]
+        [Tooltip("Plateau qui tourne (le disque posé y est accroché).")]
         [SerializeField] Transform m_Record;
+        [Tooltip("Point où se cale un disque posé : centre de l'axe, à la surface du plateau.")]
+        [SerializeField] Transform m_Seat;
         [SerializeField] float m_Rpm = 33.33f;
         [Tooltip("Léger voile du disque (degrés).")]
         [SerializeField] float m_Wobble = 0.25f;
@@ -36,18 +39,18 @@ namespace Fragile.Music
         [SerializeField] Renderer m_Led;
         [SerializeField] Material m_LedOff, m_LedOn;
 
-        enum Phase { Stopped, Lifting, Moving, Lowering, Playing, Braking, Returning }
+        enum Arm { Rest, Held, Lowering, Down, Returning }
 
-        Phase m_Phase = Phase.Stopped;
+        Arm m_State = Arm.Rest;
         bool m_On;
         float m_Speed;              // 0..1 : vitesse du plateau
-        float m_Angle;              // rotation du disque
+        float m_Angle;              // rotation du plateau
         float m_ArmAngle, m_Lift;   // bras
-        float m_Volume = 0.6f;
-        float m_Gauge, m_GaugeShown = -10f;   // jauge affichée sur l'égaliseur (volume ou numéro du morceau)
+        float m_Hold, m_GrabOffset; // bras tenu : angle visé par la main
+        float m_Volume = 0.6f, m_VolumeShown = -10f;
         bool m_Started, m_Paused;
-        AudioClip[] m_Playlist = new AudioClip[0];
-        int m_Track;
+        float m_StartAt;            // 0..1 : où l'aiguille a été posée
+        VinylRecord m_Disc;
         Quaternion m_RecordRest;
         Vector3 m_ArmRestPos; Quaternion m_ArmRestRot;
         readonly float[] m_Spectrum = new float[512];
@@ -56,11 +59,13 @@ namespace Fragile.Music
         float[] m_BarHeights;
 
         public bool isOn => m_On;
+        public Transform seat => m_Seat;
+        public VinylRecord disc => m_Disc;
 
-        public void Setup(AudioSource music, AudioSource crackle, Transform record, Transform arm, Vector3 pivot, Vector3 head,
+        public void Setup(AudioSource music, Transform record, Transform arm, Vector3 pivot, Vector3 head,
             float outer, float inner, Transform[] bars, Renderer led, Material ledOff, Material ledOn)
         {
-            m_Music = music; m_Crackle = crackle; m_Record = record; m_Arm = arm; m_ArmPivot = pivot; m_ArmHead = head;
+            m_Music = music; m_Record = record; m_Arm = arm; m_ArmPivot = pivot; m_ArmHead = head;
             m_OuterAngle = outer; m_InnerAngle = inner; m_Bars = bars; m_Led = led; m_LedOff = ledOff; m_LedOn = ledOn;
         }
 
@@ -71,59 +76,97 @@ namespace Fragile.Music
             m_ArmRestRot = Quaternion.Inverse(transform.rotation) * m_Arm.rotation;
             m_BarHeights = new float[m_Bars.Length];
             for (int i = 0; i < m_Bars.Length; i++) m_BarHeights[i] = m_Bars[i].localScale.y;
-            m_Crackle.clip = CreateCrackle();
-            m_Crackle.loop = true;
-            LoadPlaylist();
+            m_Music.loop = false;
+            m_Music.clip = null;
             SetBars();
         }
 
-        /// <summary>Bouton marche / arrêt.</summary>
-        public void Toggle()
+        /// <summary>Moteur : en marche tant qu'un disque est posé ; le voyant rouge passe au vert.</summary>
+        void SetMotor(bool on)
         {
-            m_On = !m_On;
+            m_On = on;
             if (m_Led != null) m_Led.sharedMaterial = m_On ? m_LedOn : m_LedOff;
-            // Redémarrage pendant le freinage : le bras n'a pas quitté le disque.
-            if (m_On) m_Phase = m_Phase == Phase.Braking ? Phase.Playing : Phase.Lifting;
-            else m_Phase = m_Phase == Phase.Playing ? Phase.Braking : Phase.Returning;
         }
 
         /// <summary>Molette de volume (0..1).</summary>
         public void SetVolume(float v)
         {
-            if (Time.timeSinceLevelLoad > 1f) ShowGauge(v);
+            if (Time.timeSinceLevelLoad > 1f) m_VolumeShown = Time.time;
             m_Volume = v;
         }
 
-        /// <summary>Bouton « morceau suivant » : le bras se relève et repart au bord du disque.</summary>
-        public void NextTrack()
+        // ------------------------------------------------------------------ disque
+
+        /// <summary>Un disque lâché à cet endroit se cale-t-il sur le plateau ?</summary>
+        public bool CanSeat(Vector3 world)
         {
-            if (m_Playlist.Length == 0) return;
-            SelectTrack((m_Track + 1) % m_Playlist.Length);
-            ShowGauge((m_Track + 1f) / m_Playlist.Length);
-            if (m_On) m_Phase = Phase.Lifting;                       // relève, déplace, repose
-            else if (m_Phase == Phase.Braking) m_Phase = Phase.Returning;
+            if (m_Disc != null || m_Seat == null || !isActiveAndEnabled) return false;
+            var d = world - m_Seat.position;
+            float up = Vector3.Dot(d, transform.up);
+            return Vector3.ProjectOnPlane(d, transform.up).magnitude < 0.09f && up > -0.03f && up < 0.15f;
         }
 
-        void LoadPlaylist()
+        public void Seat(VinylRecord record)
         {
-            var clips = Resources.LoadAll<AudioClip>(m_MusicFolder);
-            System.Array.Sort(clips, (a, b) => string.Compare(a.name, b.name, System.StringComparison.OrdinalIgnoreCase));
-            if (clips.Length == 0 && m_Music.clip != null) clips = new[] { m_Music.clip };   // dossier vide : le morceau de la scène
-            m_Playlist = clips;
-            int current = System.Array.IndexOf(clips, m_Music.clip);
-            if (clips.Length > 0) SelectTrack(current >= 0 ? current : 0);
-        }
-
-        void SelectTrack(int i)
-        {
-            m_Track = i;
+            m_Disc = record;
             m_Music.Stop();
-            m_Music.clip = m_Playlist[i];
-            m_Music.loop = m_Playlist.Length == 1;    // plusieurs morceaux : on enchaîne
+            m_Music.clip = record.clip;
+            if (record.clip != null) record.clip.LoadAudioData();   // en arrière-plan, pendant qu'on prend le bras
             m_Started = m_Paused = false;
+            m_StartAt = 0f;
+            SetMotor(true);
         }
 
-        void ShowGauge(float v) { m_Gauge = v; m_GaugeShown = Time.time; }
+        public void Unseat(VinylRecord record)
+        {
+            if (m_Disc != record) return;
+            m_Disc = null;
+            m_Music.Stop();
+            if (m_Music.clip != null) m_Music.clip.UnloadAudioData();   // un seul morceau en mémoire à la fois
+            m_Music.clip = null;
+            m_Started = m_Paused = false;
+            SetMotor(false);
+            if (m_State == Arm.Down || m_State == Arm.Lowering) m_State = Arm.Returning;
+        }
+
+        // ------------------------------------------------------------------ bras (appelé par TonearmHandle)
+
+        float HandAngle(Vector3 world)
+        {
+            var local = transform.InverseTransformPoint(world);
+            return Vector3.SignedAngle(Flat(m_ArmHead - m_ArmPivot), Flat(local - m_ArmPivot), Vector3.up);
+        }
+
+        static Vector3 Flat(Vector3 v) => new Vector3(v.x, 0f, v.z);
+
+        public void GrabArm(Vector3 hand)
+        {
+            m_GrabOffset = m_ArmAngle - HandAngle(hand);
+            m_Hold = m_ArmAngle;
+            m_State = Arm.Held;   // l'aiguille se lève : le son s'arrête
+        }
+
+        public void MoveArm(Vector3 hand)
+        {
+            float lo = Mathf.Min(0f, m_InnerAngle * 1.08f), hi = Mathf.Max(0f, m_InnerAngle * 1.08f);
+            m_Hold = Mathf.Clamp(Mathf.DeltaAngle(0f, HandAngle(hand) + m_GrabOffset), lo, hi);
+        }
+
+        public void ReleaseArm()
+        {
+            float t = (m_ArmAngle - m_OuterAngle) / (m_InnerAngle - m_OuterAngle);
+            if (m_Disc != null && t > -0.06f && t < 0.98f)
+            {
+                // Aiguille posée sur le sillon : le morceau reprend à cet endroit.
+                m_StartAt = Mathf.Clamp01(t);
+                m_Music.Stop();
+                m_Started = m_Paused = false;
+                m_State = Arm.Lowering;
+            }
+            else m_State = Arm.Returning;   // lâché hors du disque : retour sur le repose-bras
+        }
+
+        // ------------------------------------------------------------------ boucle
 
         void Update()
         {
@@ -146,7 +189,7 @@ namespace Fragile.Music
             get
             {
                 var clip = m_Music.clip;
-                float t = m_Started && clip != null && clip.length > 0f ? m_Music.time / clip.length : 0f;
+                float t = m_Started && clip != null && clip.length > 0f ? m_Music.time / clip.length : m_StartAt;
                 return Mathf.Lerp(m_OuterAngle, m_InnerAngle, t);
             }
         }
@@ -154,41 +197,38 @@ namespace Fragile.Music
         void UpdateArm(float dt)
         {
             float lift = m_Lift, angle = m_ArmAngle;
-            switch (m_Phase)
+            switch (m_State)
             {
-                case Phase.Stopped: return;
-                case Phase.Lifting:
-                    lift = m_MoveLift;
-                    if (Mathf.Abs(m_Lift - lift) < 0.05f) m_Phase = Phase.Moving;
+                case Arm.Rest: return;
+                case Arm.Held:
+                    angle = m_Hold; lift = m_MoveLift;
                     break;
-                case Phase.Moving:
-                    angle = GrooveAngle;
-                    if (Mathf.Abs(Mathf.DeltaAngle(m_ArmAngle, angle)) < 0.05f) m_Phase = Phase.Lowering;
+                case Arm.Lowering:
+                    angle = GrooveAngle; lift = m_PlayLift;
+                    if (Mathf.Abs(m_Lift - lift) < 0.05f && Mathf.Abs(Mathf.DeltaAngle(m_ArmAngle, angle)) < 0.1f) m_State = Arm.Down;
                     break;
-                case Phase.Lowering:
-                    lift = m_PlayLift;
-                    if (Mathf.Abs(m_Lift - lift) < 0.05f) m_Phase = Phase.Playing;
-                    break;
-                case Phase.Playing:
+                case Arm.Down:
                     angle = GrooveAngle; lift = m_PlayLift;
                     break;
-                case Phase.Braking:
-                    if (m_Speed <= 0f) m_Phase = Phase.Returning;
-                    break;
-                case Phase.Returning:
+                case Arm.Returning:
                     // Lever, revenir, reposer.
                     if (Mathf.Abs(m_ArmAngle) > 0.05f) { lift = m_MoveLift; if (Mathf.Abs(m_Lift - lift) < 0.3f) angle = 0f; }
-                    else { angle = 0f; lift = 0f; if (m_Lift <= 0.01f) m_Phase = Phase.Stopped; }
+                    else { angle = 0f; lift = 0f; if (m_Lift <= 0.01f) m_State = Arm.Rest; }
                     break;
             }
             m_Lift = Mathf.MoveTowards(m_Lift, lift, 7f * dt);
-            float gap = Mathf.Abs(Mathf.DeltaAngle(m_ArmAngle, angle));
-            m_ArmAngle = Mathf.MoveTowardsAngle(m_ArmAngle, angle, Mathf.Clamp(gap * 4f, 1.5f, 26f) * dt);
+            if (m_State == Arm.Held) m_ArmAngle = Mathf.LerpAngle(m_ArmAngle, angle, 1f - Mathf.Exp(-20f * dt));   // suit la main
+            else
+            {
+                float gap = Mathf.Abs(Mathf.DeltaAngle(m_ArmAngle, angle));
+                m_ArmAngle = Mathf.MoveTowardsAngle(m_ArmAngle, angle, Mathf.Clamp(gap * 4f, 1.5f, 26f) * dt);
+            }
 
             // Tourne autour du pivot du bras, puis se lève autour de l'axe horizontal perpendiculaire au bras.
             var yaw = Quaternion.AngleAxis(m_ArmAngle, Vector3.up);
             var reach = Vector3.ProjectOnPlane(yaw * (m_ArmHead - m_ArmPivot), Vector3.up).normalized;
-            float bob = m_Phase == Phase.Playing ? Mathf.Sin(m_Angle * Mathf.Deg2Rad) * 0.06f : 0f; // suit le voile du disque
+            bool playing = m_State == Arm.Down && m_Speed > 0f;
+            float bob = playing ? Mathf.Sin(m_Angle * Mathf.Deg2Rad) * 0.06f : 0f; // suit le voile du disque
             var q = Quaternion.AngleAxis(m_Lift + bob, Vector3.Cross(reach, Vector3.up)) * yaw;
             m_Arm.SetPositionAndRotation(
                 transform.TransformPoint(m_ArmPivot + q * (m_ArmRestPos - m_ArmPivot)),
@@ -197,40 +237,42 @@ namespace Fragile.Music
 
         void UpdateSound()
         {
-            bool needleDown = m_Phase == Phase.Playing || m_Phase == Phase.Braking;
-            float gain = m_Volume * m_Volume * m_MaxVolume; // au carré : réglage naturel à l'oreille
+            bool needleDown = m_State == Arm.Down && m_Disc != null && m_Music.clip != null
+                              && m_Music.clip.loadState == AudioDataLoadState.Loaded;
+            // On attend la pleine vitesse du plateau, puis le son reste à sa hauteur exacte (jamais ralenti ni accéléré).
+            bool sound = needleDown && (m_Speed >= 1f || m_Music.isPlaying);
 
-            if (needleDown && m_Speed > 0.02f)
+            if (sound)
             {
-                if (m_Started && !m_Paused && !m_Music.isPlaying && m_Playlist.Length > 1)
+                if (m_Started && !m_Paused && !m_Music.isPlaying)
                 {
-                    // Fin du morceau : le suivant démarre, le bras revient au bord.
-                    SelectTrack((m_Track + 1) % m_Playlist.Length);
-                    m_Phase = Phase.Lifting;
+                    // Fin du morceau : le bras revient sur son repose-bras.
+                    m_Started = false; m_StartAt = 0f;
+                    m_State = Arm.Returning;
                     return;
                 }
                 if (!m_Music.isPlaying)
                 {
-                    if (m_Paused) m_Music.UnPause(); else m_Music.Play();
+                    if (m_Paused) m_Music.UnPause();
+                    else
+                    {
+                        m_Music.Play();
+                        var clip = m_Music.clip;
+                        m_Music.time = Mathf.Min(m_StartAt * clip.length, Mathf.Max(0f, clip.length - 0.5f));
+                    }
                     m_Started = true; m_Paused = false;
                 }
-                if (!m_Crackle.isPlaying) m_Crackle.Play();
-                m_Music.pitch = m_Crackle.pitch = Mathf.Max(0.02f, m_Speed);
-                m_Music.volume = gain * Mathf.Clamp01(m_Speed * 2f);
-                m_Crackle.volume = gain * 0.12f * m_Speed;
+                m_Music.pitch = 1f;
+                m_Music.volume = m_Volume * m_Volume * m_MaxVolume;   // au carré : réglage naturel à l'oreille
             }
-            else
-            {
-                if (m_Music.isPlaying) { m_Music.Pause(); m_Paused = true; }
-                if (m_Crackle.isPlaying) m_Crackle.Pause();
-            }
+            else if (m_Music.isPlaying) { m_Music.Pause(); m_Paused = true; }
         }
 
         void SetBars()
         {
             int n = m_Bars.Length;
             if (n == 0) return;
-            bool volume = Time.time - m_GaugeShown < 1.2f;
+            bool volume = Time.time - m_VolumeShown < 1.2f;
             bool live = m_Music.isPlaying;
             if (live && !volume)
             {
@@ -240,7 +282,7 @@ namespace Fragile.Music
             for (int i = 0; i < n; i++)
             {
                 float target = 0f;
-                if (volume) target = Mathf.Clamp01(m_Gauge * n - i);    // jauge : volume ou position dans la liste
+                if (volume) target = Mathf.Clamp01(m_Volume * n - i);   // jauge de volume pendant le réglage
                 else if (live)
                 {
                     // Bandes logarithmiques, des graves aux aigus.
@@ -257,29 +299,6 @@ namespace Fragile.Music
                 s.y = m_BarHeights[i] * Mathf.Max(0.001f, m_Levels[i]);
                 m_Bars[i].localScale = s;
             }
-        }
-
-        /// <summary>Craquements de vinyle générés par le code (boucle).</summary>
-        static AudioClip CreateCrackle()
-        {
-            const int rate = 22050, length = rate * 4;
-            var d = new float[length];
-            var rng = new System.Random(11);
-            float lp = 0f;
-            for (int i = 0; i < length; i++)
-            {
-                lp += ((float)rng.NextDouble() * 2f - 1f - lp) * 0.25f;
-                d[i] = lp * 0.05f;
-            }
-            for (int k = 0; k < 70; k++)
-            {
-                int at = rng.Next(0, length - 200);
-                float amp = 0.15f + 0.6f * Mathf.Pow((float)rng.NextDouble(), 3f);
-                for (int i = 0; i < 160; i++) d[at + i] += ((float)rng.NextDouble() * 2f - 1f) * amp * Mathf.Exp(-i / 22f);
-            }
-            var clip = AudioClip.Create("Craquements vinyle", length, 1, rate, false);
-            clip.SetData(d, 0);
-            return clip;
         }
     }
 }

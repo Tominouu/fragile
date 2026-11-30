@@ -110,6 +110,7 @@ namespace Fragile.Grab
         {
             Transform root = transform;
             if (m_Interactable is PanelKnob knob && knob.model != null) root = knob.model;
+            if (m_Interactable is TonearmHandle arm && arm.model != null) root = arm.model;
             // Poignée d'arme (pompe, culasse, levier) : on allume la pièce qu'elle déplace.
             if (m_Interactable is Fragile.Weapons.GunHandle handle && handle.highlightRoot != null) root = handle.highlightRoot;
             foreach (var r in root.GetComponentsInChildren<MeshRenderer>(true))
