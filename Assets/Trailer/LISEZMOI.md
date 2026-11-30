@@ -1,6 +1,7 @@
 # Trailer (intro du jeu)
 
-**Ouverture** : plan serré sur la télé (le match), puis la caméra recule jusqu'aux yeux du joueur. Pendant ce plan la vue
+**Ouverture** : plan serré pile en face de la télé (7,5 s, on regarde le match), puis la caméra recule vite (2,5 s)
+jusqu'aux yeux du joueur. Pendant ce plan la vue
 est imposée (position et orientation) ; une fois arrivé à sa place, le joueur peut tourner la tête.
 
 Le joueur est assis au comptoir du bar et regarde la fin d'un match à la télé, les mains posées sur le comptoir.
@@ -9,10 +10,14 @@ Le joueur ne contrôle plus que **sa tête** : ses mains (celles du personnage) 
 1. Les poings se serrent et tremblent, puis tapent sur le comptoir (les verres sautent).
 2. Il attrape ce qui traîne devant lui (verre, bouteille) et le jette dans la télé (deux fois si possible) : l'écran explose et le son du match se coupe.
 3. Il se lève et balaie le comptoir d'un revers de la main gauche.
+   Les télés restent **accrochées** pendant l'intro (fissurées, jamais décrochées) ; celles que la crise a touchées
+   le restent pendant le jeu.
 4. **À mains nues uniquement** (aucune arme pendant l'intro : armes à feu et batte sont cachées) : il saisit une
    bouteille et la fracasse sur le marbre, enchaîne les coups de poing dans ce qui reste debout, puis abat ses deux
    poings joints sur le comptoir… **coupure au noir** à l'impact.
-5. Le Bar est rechargé **intact** et rendu au joueur, à sa position de départ normale : à lui de tout casser.
+5. Le Bar est rendu au joueur **dans l'état où la crise l'a laissé** (télé cassée, verres brisés, débris) : pas de
+   rupture entre l'intro et le jeu. Les clients sont partis, les armes sont revenues à leur place, les écrans encore
+   entiers reprennent la vidéo du bar. (Décocher « Keep Wrecked Bar » pour recharger un Bar intact.)
 
 Pendant le match, le **bar est plein** : clients au comptoir, aux tables, dans le salon, au mange-debout, un barman.
 Au sifflet final, tout le monde se tourne vers le personnage ; au premier coup de poing, **ils s'enfuient tous** par la
@@ -22,6 +27,45 @@ arrière du tabouret).
 
 Cœur qui s'emballe, souffle, bord de vision rouge (le centre reste dégagé pour voir la casse) et vibrations des manettes
 accompagnent la crise. A / X (ou Espace dans l'éditeur) : passer l'intro.
+
+## Le « break » du coup final
+À l'impact des deux poings : fracas net, éclair rouge, noir. Au même instant tout le son du bar s'étouffe (filtre sur les
+oreilles du joueur, télé baissée), le cœur s'arrête, et il ne reste qu'un choc sourd et un sifflement d'oreille
+(`TrailerSynth.Stun`). Quand la vue revient, au début du jeu, le son se rouvre en 1,4 s.
+
+## La chaîne de télé (`TrailerTvFeed`)
+Si `Assets/Trailer/Resources/TrailerVideo/intro.mp4` existe (ou si une vidéo est glissée dans « Tv Clip »), elle est
+diffusée **avec son son** sur toutes les télés, de la première image de l'intro jusqu'à l'outro, et remplace le faux
+match et la vidéo d'ambiance du bar. La télé cassée **pendant l'intro** garde son image sous les fissures (et son son) ;
+une télé cassée ensuite par le joueur s'éteint, et le son baisse à chaque télé perdue.
+- **L'intro dure exactement « Intro Length » (25 s)** : le joueur prend la main à la 25e seconde de la vidéo. Les
+  poings se serrent au but (« Video Goal At », 10,7 s), la crise démarre à « Video Rage At » (11,4 s) et le coup final
+  est calé sur l'heure : la crise saute des gestes si elle est en retard, martèle le comptoir si elle est en avance.
+- Intro passée (Espace) : la chaîne saute à la 25e seconde, le jeu commence toujours au même moment de la vidéo.
+- Les deux vidéos (`intro.mp4` 720p, `outro.mp4` 540p) contiennent des extraits sous droits : elles sont **ignorées par
+  Git** (dépôt public). À copier à la main chez chaque développeur ; sans elles, le Trailer retombe sur le faux match
+  et le téléphone reste éteint. Conversion utilisée : `ffmpeg -i source.mp4 -vf scale=1280:720 -crf 25 -c:a aac intro.mp4`.
+
+## L'outro (`TrailerOutro`)
+Deux minutes après que le Bar a été rendu au joueur (réglage « Gameplay Duration » du `TrailerDirector`, 0 = pas d'outro),
+**le joueur ne contrôle plus rien** : ni déplacements, ni mains, ni **tête**. C'est une cinématique, la caméra est
+pilotée par l'outro (vue imposée, comme l'ouverture du Trailer) :
+1. ce qu'il tenait tombe, les bras retombent, le regard se remet droit ;
+2. le téléphone vibre deux fois dans la poche, le regard descend vers la main droite qui va le chercher ;
+3. la main le lève **face caméra**, le regard remonte avec lui ;
+4. l'écran joue son animation pendant « Phone Duration » (8 s par défaut ; une vidéo plus longue est jouée en entier),
+   la caméra s'approchant doucement ;
+5. fondu au noir, **fin du jeu** (l'application se ferme ; décocher « Quit At End » pour rester sur le noir).
+
+- Le téléphone est généré par le code (coque à coins arrondis + écran 16:9), tenu **en paysage**. Il joue
+  `Resources/TrailerVideo/outro.mp4` avec son son (ou la vidéo glissée dans « Phone Video », ou l'image « Phone Screen ») ;
+  le son des télés s'efface quand l'outro commence.
+- L'outro vit dans un objet persistant (`[Trailer] Outro`), créé à la fin de l'intro : rien n'est ajouté à `Bar.unity`.
+  Le Bar lancé seul (sans passer par la scène Trailer) n'a donc pas d'outro.
+- Dans l'éditeur : touche **0** (zéro, la touche « à » sans Maj sur un clavier Mac français) ou **O** pendant le jeu
+  pour la déclencher sans attendre.
+- À régler à l'œil : pose de la main derrière le téléphone (`HoldRot`, `PhoneFromPalm`), cadrage (`PhoneAt`, `PushIn`),
+  regard vers la poche (`LookPocket`), dans `TrailerOutro`.
 
 ## Le personnage (`TrailerGhost`)
 Il joue la **vraie** partie, avec les systèmes de Tom :
@@ -63,8 +107,7 @@ Les gestes sont décrits dans `TrailerGhost` (positions en mètres dans le repè
   - le `XR Origin` du bar ;
   - l'objet `Télés` (ou le composant `TvVideo`) et ses renderers `Écran` ;
   - les objets `Tabouret`. Le meilleur tabouret est choisi automatiquement : écran de face, rien devant, à environ 2,6 m.
-- Le Trailer **ne modifie jamais** `Bar.unity`. Le bar cassé pendant l'intro est déchargé, puis la scène est rechargée
-  telle que Tom l'a enregistrée.
+- Le Trailer **ne modifie jamais** le fichier `Bar.unity` : il casse le bar en cours de partie, comme le joueur.
 - Tous les fichiers du Trailer sont à part (`Assets/Trailer`, `Assets/Scripts/Trailer`, `Scripts/Editor/TrailerTools.cs`,
   `Scenes/Trailer.unity`) : fusionner `main` dans la branche `trailer` ne crée pas de conflit.
 

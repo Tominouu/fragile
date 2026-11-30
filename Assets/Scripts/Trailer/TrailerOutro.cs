@@ -1,0 +1,515 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using Fragile.Hands;
+using Unity.XR.CoreUtils;
+using UnityEngine;
+using UnityEngine.Video;
+using UnityEngine.XR.Interaction.Toolkit.Inputs;
+using UnityEngine.XR.Interaction.Toolkit.Interactors;
+using UnityEngine.XR.Interaction.Toolkit.Locomotion;
+using TrackedPoseDriver = UnityEngine.InputSystem.XR.TrackedPoseDriver;
+
+namespace Fragile.Trailer
+{
+    /// <summary>
+    /// Fin du jeu (outro). Créé par <see cref="TrailerDirector"/> quand le Bar est rendu au joueur ; il survit au
+    /// déchargement de la scène Trailer et ne touche pas à Bar.unity.
+    /// Après <see cref="Delay"/> secondes de jeu, le joueur ne contrôle PLUS RIEN : ni déplacements, ni mains, ni tête.
+    /// C'est une cinématique : la caméra est pilotée d'ici (position et orientation imposées, comme l'ouverture du
+    /// Trailer). Les bras retombent, le téléphone vibre dans la poche, le regard descend vers la main droite qui le sort
+    /// et le lève face caméra ; l'écran joue son animation (<see cref="Video"/> ou <see cref="Screen"/>) pendant
+    /// <see cref="WatchDuration"/> secondes, puis fondu au noir et le jeu se termine.
+    ///
+    /// Repère « corps » : x = droite, y = haut, z = devant, origine = les yeux du joueur au début de l'outro (fixe).
+    /// </summary>
+    [DefaultExecutionOrder(-300)]   // comme TrailerGhost : avant XRI
+    public class TrailerOutro : MonoBehaviour
+    {
+        class Arm
+        {
+            public bool Left;
+            public Transform Ctrl;
+            public ControllerHandPose Hand;
+            public Vector3 Pos;
+            public Quaternion Rot = Quaternion.identity;
+            public float Trigger, Grip, TriggerT, GripT;
+            public bool Flat;               // main à plat (pose d'origine du modèle) : plus aucune courbure des doigts
+            public Vector3 PalmInCtrl;      // paume dans le repère de la manette (mesuré)
+        }
+
+        /// <summary>Durée de jeu avant l'outro (secondes).</summary>
+        public float Delay = 120f;
+        /// <summary>Image de l'écran du téléphone (vide = écran éteint).</summary>
+        public Texture Screen;
+        /// <summary>Animation jouée sur le téléphone (prioritaire sur l'image).</summary>
+        public VideoClip Video;
+        /// <summary>Temps passé à regarder le téléphone avant le noir final (une vidéo plus longue est jouée en entier).</summary>
+        public float WatchDuration = 8f;
+        /// <summary>Le jeu se ferme après le noir final.</summary>
+        public bool QuitAtEnd = true;
+        /// <summary>Le joueur vient de perdre la main.</summary>
+        public event Action Started;
+        /// <summary>Le téléphone est levé face caméra : l'animation de l'écran commence.</summary>
+        public event Action PhoneRaised;
+        /// <summary>Noir final atteint : le jeu est fini.</summary>
+        public event Action Finished;
+
+        public bool Running { get; private set; }
+        public Transform Phone { get; private set; }
+
+        // Téléphone tenu en PAYSAGE : 150 × 87 × 8 mm, coins arrondis (écran 16:9, la vidéo s'affiche en entier).
+        const float PhoneW = 0.150f, PhoneH = 0.0874f, PhoneD = 0.008f, PhoneR = 0.010f;
+
+        // Gestes (repère corps, mètres). À ajuster au casque.
+        static readonly Vector3 Pocket = new Vector3(0.24f, -0.78f, -0.02f);         // main droite à la poche
+        static readonly Vector3 LeftDown = new Vector3(-0.24f, -0.72f, 0.05f);       // main gauche le long du corps
+        static readonly Quaternion DownRot = Quaternion.Euler(70f, 0f, 0f);          // main qui pend, doigts vers le sol
+        // Téléphone levé : centre de l'écran, face à la caméra (légèrement sous le regard, écran tourné vers les yeux).
+        static readonly Vector3 PhoneAt = new Vector3(0f, -0.04f, 0.34f);
+        static readonly Quaternion PhoneRot = Quaternion.Euler(6.7f, 0f, 0f);
+        // Main droite derrière le téléphone : paume vers le visage, main À L'HORIZONTALE (doigts vers la gauche, poignet à
+        // droite, le long du téléphone en paysage). Elle est ouverte À PLAT (même la courbure de repos des doigts
+        // traversait l'écran).
+        static readonly Quaternion HoldRot = Quaternion.AngleAxis(-50f, Vector3.forward) * Quaternion.AngleAxis(-90f, Vector3.up);
+        // Du centre de la paume au centre du téléphone (repère corps, téléphone levé) : posé sur la paume et les doigts
+        // (décalé vers les doigts), juste devant la peau (vu de face, le petit jeu ne se voit pas).
+        static readonly Vector3 PhoneFromPalm = new Vector3(-0.035f, 0f, -0.024f);
+        // Caméra (repère corps) : regard vers la poche, puis sur le téléphone, puis elle s'en approche.
+        static readonly Quaternion LookPocket = Quaternion.Euler(40f, 24f, 0f);
+        static readonly Vector3 PushIn = new Vector3(0f, -0.012f, 0.10f);
+
+        static readonly int FadeId = Shader.PropertyToID("_Fade"), VignetteId = Shader.PropertyToID("_Vignette");
+
+        XROrigin m_Origin;
+        Arm m_L, m_R;
+        Vector3 m_BodyPos;
+        Quaternion m_BodyRot = Quaternion.identity;
+        // Vue imposée (repère corps).
+        Vector3 m_CamPos;
+        Quaternion m_CamRot = Quaternion.identity;
+        Material m_BodyMat, m_ScreenMat, m_Overlay;
+        Shader m_ScreenShader, m_OverlayShader;
+        GameObject m_OverlayGo;
+        VideoPlayer m_Player;
+        RenderTexture m_VideoTexture;
+        float m_Timer;
+
+        // ------------------------------------------------------------------ lancement
+
+        /// <summary>Lance le compte à rebours de l'outro (objet persistant, indépendant de la scène Trailer).</summary>
+        public static TrailerOutro Schedule(float delay, Shader screenShader, Shader overlayShader)
+        {
+            var go = new GameObject("[Trailer] Outro");
+            DontDestroyOnLoad(go);
+            var o = go.AddComponent<TrailerOutro>();
+            o.Delay = delay;
+            o.m_ScreenShader = screenShader;
+            o.m_OverlayShader = overlayShader;
+            return o;
+        }
+
+        void OnEnable() => Application.onBeforeRender += ApplyView;
+        void OnDisable() => Application.onBeforeRender -= ApplyView;
+
+        void Update()
+        {
+            if (Running) { ApplyView(); return; }
+            m_Timer += Time.deltaTime;
+            bool now = m_Timer >= Delay;
+#if UNITY_EDITOR
+            // Dans l'éditeur : touche 0 (zéro, rangée du haut sans Maj sur un clavier Mac français, ou pavé numérique)
+            // ou lettre O, pour ne pas attendre.
+            var kb = UnityEngine.InputSystem.Keyboard.current;
+            if (kb != null && (kb.digit0Key.wasPressedThisFrame || kb.numpad0Key.wasPressedThisFrame || kb.oKey.wasPressedThisFrame)) now = true;
+#endif
+            if (now) Begin();
+        }
+
+        /// <summary>Déclenche l'outro tout de suite.</summary>
+        public void Begin()
+        {
+            if (Running) return;
+            m_Origin = FindAnyObjectByType<XROrigin>();
+            if (m_Origin == null || m_Origin.Camera == null || !TakeControl())
+            {
+                Debug.LogWarning("[Fragile] Outro : XR Origin ou mains introuvables, outro annulée.");
+                Destroy(gameObject);
+                return;
+            }
+            Running = true;
+            // Les télés se taisent : on doit entendre le téléphone.
+            var feed = FindAnyObjectByType<TrailerTvFeed>();
+            if (feed != null) feed.FadeOut(3f);
+            Debug.Log("[Fragile] Outro : le joueur n'a plus la main, le personnage sort son téléphone.");
+            Started?.Invoke();
+            StartCoroutine(Play());
+        }
+
+        // ------------------------------------------------------------------ prise de contrôle
+
+        bool TakeControl()
+        {
+            // Plus de déplacement.
+            foreach (var p in m_Origin.GetComponentsInChildren<LocomotionProvider>(true)) p.enabled = false;
+
+            // Tout ce qui est tenu tombe, puis plus aucune prise possible.
+            foreach (var i in m_Origin.GetComponentsInChildren<XRBaseInteractor>(true))
+            {
+                if (i is IXRSelectInteractor s && i.interactionManager != null && s.hasSelection)
+                    i.interactionManager.CancelInteractorSelection(s);
+                i.enabled = false;
+            }
+
+            // Mains des manettes affichées (pas celles du suivi des mains), figées sur ce script.
+            foreach (var mm in m_Origin.GetComponentsInChildren<XRInputModalityManager>(true))
+            {
+                foreach (var go in new[] { mm.leftController, mm.rightController }) if (go != null) go.SetActive(true);
+                foreach (var go in new[] { mm.leftHand, mm.rightHand }) if (go != null) go.SetActive(false);
+                mm.enabled = false;
+            }
+
+            // Le corps est figé là où le joueur se trouve, tourné comme lui ; la vue part de son regard actuel.
+            var cam = m_Origin.Camera.transform;
+            m_BodyPos = cam.position;
+            var f = cam.forward; f.y = 0f;
+            m_BodyRot = f.sqrMagnitude > 1e-4f ? Quaternion.LookRotation(f.normalized, Vector3.up) : Quaternion.Euler(0f, cam.eulerAngles.y, 0f);
+            m_CamPos = Vector3.zero;
+            m_CamRot = Quaternion.Inverse(m_BodyRot) * cam.rotation;
+
+            foreach (var hand in m_Origin.GetComponentsInChildren<ControllerHandPose>(true))
+            {
+                var arm = MakeArm(hand);
+                if (arm == null) continue;
+                if (arm.Left) m_L = arm; else m_R = arm;
+            }
+            return m_L != null && m_R != null;
+        }
+
+        Arm MakeArm(ControllerHandPose hand)
+        {
+            Transform ctrl = null;
+            for (var t = hand.transform.parent; t != null && t != m_Origin.transform; t = t.parent)
+                if (t.GetComponent<TrackedPoseDriver>() != null) { ctrl = t; break; }
+            if (ctrl == null) ctrl = hand.transform.parent;
+            if (ctrl == null) return null;
+
+            if (hand.isHolding) hand.EndGrab();   // sécurité : la main revient sur sa manette
+            string n = (hand.name + " " + ctrl.name).ToLowerInvariant();
+            var arm = new Arm { Left = n.Contains("left") || n.Contains("gauche"), Ctrl = ctrl, Hand = hand };
+            foreach (var d in ctrl.GetComponents<TrackedPoseDriver>()) d.enabled = false;
+            hand.enabled = false;                 // les doigts sont pilotés ici (ApplyPose)
+
+            // Les mains partent de là où le joueur les avait : pas de saut.
+            arm.Pos = Quaternion.Inverse(m_BodyRot) * (ctrl.position - m_BodyPos);
+            arm.Rot = Quaternion.Inverse(m_BodyRot) * ctrl.rotation;
+            var skin = hand.GetComponentInChildren<SkinnedMeshRenderer>();
+            var palm = skin != null ? skin.bounds.center : ctrl.position;
+            arm.PalmInCtrl = Quaternion.Inverse(ctrl.rotation) * (palm - ctrl.position);
+            arm.Trigger = arm.TriggerT = 0.2f;
+            arm.Grip = arm.GripT = 0.3f;
+            return arm;
+        }
+
+        // ------------------------------------------------------------------ pilotage
+
+        /// <summary>
+        /// Impose la vue et replace les mains. Appelé dans l'image et juste avant le rendu (le casque rafraîchit la pose
+        /// de la tête à ce moment-là) : les mouvements de tête du joueur ne changent rien.
+        /// </summary>
+        void ApplyView()
+        {
+            if (!Running) return;
+            if (m_Origin == null || m_Origin.Camera == null) { Destroy(gameObject); return; }   // le Bar a été déchargé
+            var origin = m_Origin.transform;
+            var cam = m_Origin.Camera.transform;
+            var local = Quaternion.Inverse(origin.rotation) * cam.rotation;
+            origin.rotation = m_BodyRot * m_CamRot * Quaternion.Inverse(local);
+            origin.position += m_BodyPos + m_BodyRot * m_CamPos - cam.position;
+            foreach (var a in new[] { m_L, m_R })
+                if (a != null && a.Ctrl != null) a.Ctrl.SetPositionAndRotation(m_BodyPos + m_BodyRot * a.Pos, m_BodyRot * a.Rot);
+        }
+
+        void LateUpdate()
+        {
+            if (!Running) return;
+            float k = 1f - Mathf.Exp(-Time.deltaTime * 10f);
+            foreach (var a in new[] { m_L, m_R })
+            {
+                if (a.Hand == null) continue;
+                a.Trigger = Mathf.Lerp(a.Trigger, a.TriggerT, k);
+                a.Grip = Mathf.Lerp(a.Grip, a.GripT, k);
+                // ApplyPose garde toujours une courbure de repos : à plat, on revient à la pose d'origine du modèle.
+                if (a.Flat) a.Hand.ResetPose(); else a.Hand.ApplyPose(a.Trigger, a.Grip);
+            }
+        }
+
+        static void Fingers(Arm a, float trigger, float grip) { a.TriggerT = trigger; a.GripT = grip; }
+
+        static float Smooth(float t) => t * t * (3f - 2f * t);
+
+        IEnumerator Move(Arm a, Vector3 pos, Quaternion rot, float dur)
+        {
+            var p0 = a.Pos; var r0 = a.Rot;
+            for (float t = 0f; t < 1f;)
+            {
+                t = Mathf.Min(1f, t + Time.deltaTime / Mathf.Max(dur, 1e-3f));
+                float e = Smooth(t);
+                a.Pos = Vector3.Lerp(p0, pos, e);
+                a.Rot = Quaternion.Slerp(r0, rot, e);
+                yield return null;
+            }
+        }
+
+        /// <summary>Mouvement de caméra (repère corps).</summary>
+        IEnumerator Look(Vector3 pos, Quaternion rot, float dur)
+        {
+            var p0 = m_CamPos; var r0 = m_CamRot;
+            for (float t = 0f; t < 1f;)
+            {
+                t = Mathf.Min(1f, t + Time.deltaTime / Mathf.Max(dur, 1e-3f));
+                float e = Smooth(t);
+                m_CamPos = Vector3.Lerp(p0, pos, e);
+                m_CamRot = Quaternion.Slerp(r0, rot, e);
+                yield return null;
+            }
+        }
+
+        static IEnumerator Wait(float s) { for (float t = 0f; t < s; t += Time.deltaTime) yield return null; }
+
+        // ------------------------------------------------------------------ la scène
+
+        IEnumerator Play()
+        {
+            // Les bras retombent, le regard se remet droit : le joueur sent qu'il n'a plus la main.
+            Fingers(m_L, 0.15f, 0.25f); Fingers(m_R, 0.15f, 0.25f);
+            StartCoroutine(Look(Vector3.zero, Quaternion.identity, 0.9f));
+            StartCoroutine(Move(m_L, LeftDown, DownRot, 0.9f));
+            yield return Move(m_R, new Vector3(-LeftDown.x, LeftDown.y, LeftDown.z), DownRot, 0.9f);
+
+            // Le téléphone vibre dans la poche (deux fois) ; à la deuxième, le regard descend vers la poche.
+            TrailerDirector.Haptic(false, 0.6f, 0.35f);
+            yield return Wait(0.7f);
+            TrailerDirector.Haptic(false, 0.6f, 0.35f);
+            StartCoroutine(Look(Vector3.zero, LookPocket, 0.7f));
+            yield return Wait(0.45f);
+
+            // La main droite va le chercher...
+            yield return Move(m_R, Pocket, DownRot, 0.45f);
+            yield return Wait(0.25f);
+            m_R.Flat = true;   // main ouverte bien à plat : le téléphone repose dessus, aucun doigt ne le traverse
+            // Pose de la main telle que le téléphone, calé dans la paume, arrive pile face caméra.
+            var raised = PhoneAt - PhoneFromPalm - HoldRot * m_R.PalmInCtrl;
+            BuildPhone(raised);
+
+            // ... et le lève face caméra ; le regard remonte avec lui.
+            StartCoroutine(Look(Vector3.zero, PhoneRot, 1.0f));
+            yield return Move(m_R, raised, HoldRot, 1.0f);
+            PhoneRaised?.Invoke();
+
+            // L'animation de l'écran : la caméra s'approche doucement du téléphone.
+            float watch = Mathf.Max(1f, WatchDuration);
+            if (m_Player != null)
+            {
+                m_Player.Play();
+                if (Video != null) watch = Mathf.Max(watch, (float)Video.length);
+            }
+            StartCoroutine(Look(PushIn, PhoneRot, watch));
+            yield return Wait(watch);
+
+            // Noir final : le jeu est fini.
+            CreateOverlay();
+            for (float t = 0f; t < 1f; t += Time.deltaTime / 1.2f) { SetFade(Smooth(Mathf.Clamp01(t))); yield return null; }
+            SetFade(1f);
+            if (m_Player != null) m_Player.Stop();
+            Debug.Log("[Fragile] Outro terminée : fin du jeu.");
+            Finished?.Invoke();
+            yield return Wait(1f);
+            if (!QuitAtEnd) yield break;   // reste sur le noir
+#if UNITY_EDITOR
+            UnityEditor.EditorApplication.isPlaying = false;
+#else
+            Application.Quit();
+#endif
+        }
+
+        void CreateOverlay()
+        {
+            if (m_OverlayShader == null || m_Origin == null || m_Origin.Camera == null) return;
+            m_OverlayGo = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            m_OverlayGo.name = "[Outro] Voile";
+            Destroy(m_OverlayGo.GetComponent<Collider>());
+            m_OverlayGo.transform.SetParent(m_Origin.Camera.transform, false);
+            m_OverlayGo.transform.localScale = Vector3.one * 0.6f;
+            m_Overlay = new Material(m_OverlayShader) { name = "Voile de l'outro" };
+            m_Overlay.SetFloat(VignetteId, 0f);
+            var r = m_OverlayGo.GetComponent<Renderer>();
+            r.sharedMaterial = m_Overlay;
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            r.receiveShadows = false;
+            SetFade(0f);
+        }
+
+        void SetFade(float fade)
+        {
+            if (m_Overlay == null) return;
+            m_Overlay.SetFloat(FadeId, fade);
+            m_OverlayGo.SetActive(fade > 0.001f);
+            // Le téléphone est plus près que le voile : il s'éteint avec le fondu.
+            if (fade >= 1f && Phone != null) Phone.gameObject.SetActive(false);
+        }
+
+        // ------------------------------------------------------------------ téléphone
+
+        /// <summary>Image affichée par le téléphone (null = écran éteint). Utilisable avant ou après sa sortie.</summary>
+        public void SetScreen(Texture texture)
+        {
+            Screen = texture;
+            if (m_ScreenMat == null) return;
+            m_ScreenMat.SetTexture("_BaseMap", texture);
+            m_ScreenMat.SetColor("_BaseColor", texture != null ? Color.white : new Color(0.012f, 0.012f, 0.015f));
+            if (m_ScreenMat.HasProperty("_Shade")) m_ScreenMat.SetFloat("_Shade", 0f);   // un écran éclaire : pas de modelé
+        }
+
+        /// <param name="raised">Position de la manette droite (repère corps) quand le téléphone est levé.</param>
+        void BuildPhone(Vector3 raised)
+        {
+            var go = new GameObject("Téléphone");
+            Phone = go.transform;
+            // Accroché à la manette droite : pose calculée pour la main levée, il suit ensuite la main.
+            Phone.SetParent(m_R.Ctrl, false);
+            Phone.localPosition = Quaternion.Inverse(HoldRot) * (PhoneAt - raised);
+            Phone.localRotation = Quaternion.Inverse(HoldRot) * PhoneRot;
+            float s = 1f / Mathf.Max(1e-4f, m_R.Ctrl.lossyScale.x);
+            Phone.localScale = Vector3.one * s;
+
+            var lit = Shader.Find("Universal Render Pipeline/Lit");
+            m_BodyMat = new Material(lit != null ? lit : m_ScreenShader) { name = "Téléphone (coque)" };
+            m_BodyMat.SetColor("_BaseColor", new Color(0.035f, 0.035f, 0.04f));
+            if (lit != null) { m_BodyMat.SetFloat("_Metallic", 0.4f); m_BodyMat.SetFloat("_Smoothness", 0.65f); }
+            Part(go.transform, "Coque", Slab(PhoneW, PhoneH, PhoneD, PhoneR), m_BodyMat);
+
+            var screenShader = m_ScreenShader != null ? m_ScreenShader : lit;
+            m_ScreenMat = new Material(screenShader) { name = "Téléphone (écran)" };
+            const float bezel = 0.0035f;
+            Part(go.transform, "Écran", Face(PhoneW - bezel * 2f, PhoneH - bezel * 2f, PhoneR - bezel, -PhoneD * 0.5f - 0.0003f), m_ScreenMat);
+            SetScreen(Screen);
+
+            if (Video != null)
+            {
+                // L'animation est préparée dès que le téléphone sort : elle démarre sans attente quand il est levé.
+                m_VideoTexture = new RenderTexture(960, 540, 0, RenderTextureFormat.ARGB32) { name = "Écran du téléphone" };
+                m_VideoTexture.Create();
+                m_Player = go.AddComponent<VideoPlayer>();
+                m_Player.playOnAwake = false;
+                m_Player.source = VideoSource.VideoClip;
+                m_Player.clip = Video;
+                m_Player.isLooping = false;
+                m_Player.renderMode = VideoRenderMode.RenderTexture;
+                m_Player.targetTexture = m_VideoTexture;
+                m_Player.aspectRatio = VideoAspectRatio.FitInside;
+                m_Player.skipOnDrop = true;
+                // Le son de la vidéo, dans les oreilles du joueur (non spatialisé).
+                m_Player.audioOutputMode = VideoAudioOutputMode.Direct;
+                if (Video.audioTrackCount > 0) { m_Player.EnableAudioTrack(0, true); m_Player.SetDirectAudioVolume(0, 1f); }
+                m_Player.sendFrameReadyEvents = true;
+                m_Player.frameReady += FirstFrame;
+                m_Player.Prepare();
+            }
+        }
+
+        void FirstFrame(VideoPlayer player, long frame)
+        {
+            player.frameReady -= FirstFrame;
+            player.sendFrameReadyEvents = false;
+            SetScreen(m_VideoTexture);   // l'écran reste éteint jusqu'à la première image
+        }
+
+        static Renderer Part(Transform parent, string name, Mesh mesh, Material mat)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var r = go.AddComponent<MeshRenderer>();
+            r.sharedMaterial = mat;
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            return r;
+        }
+
+        /// <summary>Contour d'un rectangle à coins arrondis (plan XY, sens trigonométrique).</summary>
+        static List<Vector2> Outline(float w, float h, float r)
+        {
+            const int seg = 6;
+            r = Mathf.Clamp(r, 0.0005f, Mathf.Min(w, h) * 0.5f);
+            var pts = new List<Vector2>();
+            var corners = new[] { new Vector2(w * 0.5f - r, h * 0.5f - r), new Vector2(-w * 0.5f + r, h * 0.5f - r),
+                                  new Vector2(-w * 0.5f + r, -h * 0.5f + r), new Vector2(w * 0.5f - r, -h * 0.5f + r) };
+            for (int c = 0; c < 4; c++)
+                for (int i = 0; i <= seg; i++)
+                {
+                    float a = (c * 90f + i * 90f / seg) * Mathf.Deg2Rad;
+                    pts.Add(corners[c] + new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * r);
+                }
+            return pts;
+        }
+
+        /// <summary>Face plane à coins arrondis, visible depuis −Z (le côté du visage), UV 0..1 pour l'image de l'écran.</summary>
+        static Mesh Face(float w, float h, float r, float z)
+        {
+            var o = Outline(w, h, r);
+            var v = new List<Vector3> { new Vector3(0f, 0f, z) };
+            var uv = new List<Vector2> { new Vector2(0.5f, 0.5f) };
+            foreach (var p in o) { v.Add(new Vector3(p.x, p.y, z)); uv.Add(new Vector2(p.x / w + 0.5f, p.y / h + 0.5f)); }
+            var tris = new List<int>();
+            for (int i = 0; i < o.Count; i++) { tris.Add(0); tris.Add(1 + (i + 1) % o.Count); tris.Add(1 + i); }
+            var m = new Mesh { name = "Écran de téléphone" };
+            m.SetVertices(v); m.SetUVs(0, uv); m.SetTriangles(tris, 0);
+            m.RecalculateNormals(); m.RecalculateBounds();
+            return m;
+        }
+
+        /// <summary>Plaque à coins arrondis (coque du téléphone), centrée, épaisseur le long de Z.</summary>
+        static Mesh Slab(float w, float h, float d, float r)
+        {
+            var o = Outline(w, h, r);
+            int n = o.Count;
+            var v = new List<Vector3>();
+            var tris = new List<int>();
+            // Avant (−Z) puis arrière (+Z) : un centre et un anneau chacun.
+            for (int side = 0; side < 2; side++)
+            {
+                float z = side == 0 ? -d * 0.5f : d * 0.5f;
+                int c = v.Count;
+                v.Add(new Vector3(0f, 0f, z));
+                foreach (var p in o) v.Add(new Vector3(p.x, p.y, z));
+                for (int i = 0; i < n; i++)
+                {
+                    int a = c + 1 + i, b = c + 1 + (i + 1) % n;
+                    if (side == 0) { tris.Add(c); tris.Add(b); tris.Add(a); }
+                    else { tris.Add(c); tris.Add(a); tris.Add(b); }
+                }
+            }
+            // Tranche : sommets à part pour une arête nette avec les faces.
+            int s0 = v.Count;
+            foreach (var p in o) { v.Add(new Vector3(p.x, p.y, -d * 0.5f)); v.Add(new Vector3(p.x, p.y, d * 0.5f)); }
+            for (int i = 0; i < n; i++)
+            {
+                int f0 = s0 + i * 2, b0 = f0 + 1, f1 = s0 + ((i + 1) % n) * 2, b1 = f1 + 1;
+                tris.Add(f0); tris.Add(f1); tris.Add(b1);
+                tris.Add(f0); tris.Add(b1); tris.Add(b0);
+            }
+            var m = new Mesh { name = "Coque de téléphone" };
+            m.SetVertices(v); m.SetTriangles(tris, 0);
+            m.RecalculateNormals(); m.RecalculateBounds();
+            return m;
+        }
+
+        void OnDestroy()
+        {
+            if (m_BodyMat != null) Destroy(m_BodyMat);
+            if (m_ScreenMat != null) Destroy(m_ScreenMat);
+            if (m_Overlay != null) Destroy(m_Overlay);
+            if (m_VideoTexture != null) { m_VideoTexture.Release(); Destroy(m_VideoTexture); }
+        }
+    }
+}

@@ -21,8 +21,9 @@ namespace Fragile.Trailer
     /// comptoir, mains posées devant lui ; à partir de là il peut tourner la tête
     /// -> occasion sur le poteau -> but adverse -> sifflet final -> le personnage pète un câble (<see cref="TrailerGhost"/> :
     /// le joueur ne contrôle plus que sa tête) : poings sur le comptoir, verres jetés dans la télé, il se lève, balaie le
-    /// comptoir, prend la batte et casse tout -> coupure au noir sur le dernier coup -> le Bar est rechargé intact et
-    /// rendu au joueur : à lui de tout casser. A / X (ou Espace) : passer l'intro.
+    /// comptoir et casse tout à mains nues -> coupure au noir sur le dernier coup -> le Bar est rendu au joueur dans
+    /// l'état où la crise l'a laissé (télé cassée) : à lui de finir le travail. A / X (ou Espace) : passer l'intro.
+    /// Deux minutes plus tard, <see cref="TrailerOutro"/> termine le jeu.
     /// </summary>
     public class TrailerDirector : MonoBehaviour
     {
@@ -32,10 +33,23 @@ namespace Fragile.Trailer
         [Tooltip("Facultatif : force la place des yeux (position + regard). Vide = meilleur tabouret face à une télé, choisi automatiquement.")]
         [SerializeField] Transform m_ViewPoint;
         [SerializeField] bool m_Skippable = true;
+        [Tooltip("Coché : après la coupure au noir, le joueur reprend la main dans le bar tel que la crise l'a laissé (télé cassée, verres brisés). Décoché : le Bar est rechargé intact.")]
+        [SerializeField] bool m_KeepWreckedBar = true;
 
         [Header("Shaders (référencés ici pour être inclus dans le build)")]
         [SerializeField] Shader m_OverlayShader;
         [SerializeField] Shader m_UnlitShader;
+
+        [Header("Chaîne de télé (vidéo avec son, de l'intro jusqu'à l'outro)")]
+        [Tooltip("Vidéo diffusée sur les télés. Vide = Assets/Trailer/Resources/TrailerVideo/intro.mp4 s'il existe, sinon le faux match généré.")]
+        [SerializeField] VideoClip m_TvClip;
+        [Tooltip("Seconde de la vidéo où le joueur prend la main : l'intro dure exactement ce temps.")]
+        [SerializeField] float m_IntroLength = 25f;
+        [Tooltip("Seconde de la vidéo où l'équipe perd (les poings se serrent).")]
+        [SerializeField] float m_VideoGoalAt = 10.7f;
+        [Tooltip("Seconde de la vidéo où la crise commence.")]
+        [SerializeField] float m_VideoRageAt = 11.4f;
+        [SerializeField, Range(0f, 1f)] float m_TvVolume = 1f;
 
         [Header("Match")]
         [SerializeField] string m_HomeName = "FRA";
@@ -54,12 +68,12 @@ namespace Fragile.Trailer
         [SerializeField] bool m_Opening = true;
         [Tooltip("Distance du plan serré = largeur de l'écran × cette valeur (plus petit = plus serré).")]
         [SerializeField, Range(0.3f, 2f)] float m_CloseUp = 0.75f;
-        [Tooltip("Durée du plan serré avant le recul (s).")]
-        [SerializeField] float m_CloseHold = 3f;
+        [Tooltip("Durée du plan serré, bien en face de l'écran, avant le recul (s). On regarde le match.")]
+        [SerializeField] float m_CloseHold = 7.5f;
         [Tooltip("Durée du recul de la caméra jusqu'à la place du joueur (s).")]
-        [SerializeField] float m_PullBack = 4.5f;
+        [SerializeField] float m_PullBack = 2.5f;
         [Tooltip("Durée du passage en douceur à la vue libre : la tête du joueur reprend la main (s).")]
-        [SerializeField] float m_Release = 1f;
+        [SerializeField] float m_Release = 0.7f;
 
         [Header("Déroulé (secondes depuis la fin du noir)")]
         [SerializeField] float m_FadeIn = 2.5f;
@@ -70,7 +84,19 @@ namespace Fragile.Trailer
         [SerializeField] float m_BlackHold = 1.5f;
         [SerializeField] float m_FadeToBar = 2f;
 
-        [Header("Sons (vide = généré par le code)")]
+        [Header("Outro (fin du jeu : le personnage sort son téléphone)")]
+        [Tooltip("Durée de jeu après l'intro avant l'outro (s). 0 = pas d'outro. Dans l'éditeur, touche 0 (zéro) ou O pour la lancer tout de suite.")]
+        [SerializeField] float m_GameplayDuration = 120f;
+        [Tooltip("Image affichée par le téléphone. Vide = écran éteint.")]
+        [SerializeField] Texture m_PhoneScreen;
+        [Tooltip("Animation jouée sur le téléphone (prioritaire sur l'image).")]
+        [SerializeField] VideoClip m_PhoneVideo;
+        [Tooltip("Temps passé à regarder le téléphone avant le noir final (s). Avec une vidéo : sa durée, si elle est plus longue.")]
+        [SerializeField] float m_PhoneDuration = 8f;
+        [Tooltip("Coché : le jeu se ferme après le noir final.")]
+        [SerializeField] bool m_QuitAtEnd = true;
+
+        [Header("Sons (vide = cœur et sifflet générés par le code ; foule et souffle : aucun son)")]
         [SerializeField] AudioClip m_CrowdClip;
         [SerializeField] AudioClip m_WhistleClip;
         [SerializeField] AudioClip m_HeartClip;
@@ -84,6 +110,20 @@ namespace Fragile.Trailer
         TrailerCrowd m_Crowd;
         Material m_ScreenMat;
         bool m_KeepScreens;
+        // Ce que l'intro a changé dans le Bar, à remettre quand le joueur prend la main (sans rechargement).
+        readonly System.Collections.Generic.Dictionary<Renderer, Material> m_ScreenBefore = new System.Collections.Generic.Dictionary<Renderer, Material>();
+        readonly System.Collections.Generic.List<GameObject> m_HiddenWeapons = new System.Collections.Generic.List<GameObject>();
+        readonly System.Collections.Generic.List<Behaviour> m_Locomotion = new System.Collections.Generic.List<Behaviour>();
+        VideoPlayer m_TvVideo;
+        float m_OriginY;
+        TrailerTvFeed m_Feed;          // chaîne vidéo (remplace le faux match quand une vidéo est fournie)
+        AudioLowPassFilter m_Muffle;   // le « break » du coup final : tout le son du bar est étouffé jusqu'au retour de la vue
+        AudioSource m_Stun;
+        const float MuffledCutoff = 260f, MuffledTv = 0.35f;
+        // Pendant l'intro, les télés restent accrochées (elles se fissurent mais ne tombent pas) : seuil de chute d'origine.
+        readonly System.Collections.Generic.List<(Fragile.TV.TvBreakable tv, float mount)> m_PinnedTvs = new System.Collections.Generic.List<(Fragile.TV.TvBreakable, float)>();
+        static readonly System.Reflection.FieldInfo MountHealth = typeof(Fragile.TV.TvBreakable).GetField("m_MountHealth", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        float m_FinalDeadline;         // instant (Time.time) du coup final imposé par la vidéo, 0 = libre
 
         FakeMatch m_Match;
         Material m_Overlay;
@@ -137,30 +177,42 @@ namespace Fragile.Trailer
 
             CreateOverlay();
             SetOverlay(1f, 0f);
-            foreach (var b in m_Origin.GetComponentsInChildren<LocomotionProvider>(true)) b.enabled = false;
+            m_OriginY = m_Origin.transform.position.y;
+            foreach (var b in m_Origin.GetComponentsInChildren<LocomotionProvider>(true))
+                if (b.enabled) { b.enabled = false; m_Locomotion.Add(b); }
             HideFirearms(bar);
-            CreateMatch();
+            PinTvs(bar);
+            if (m_TvClip == null) m_TvClip = Resources.Load<VideoClip>("TrailerVideo/intro");
+            if (m_PhoneVideo == null) m_PhoneVideo = Resources.Load<VideoClip>("TrailerVideo/outro");
+            m_Feed = TrailerTvFeed.Create(m_Anchors.TvRoot, m_Anchors.Screens, m_TvClip, m_TvVolume);
+            if (m_Feed == null) CreateMatch();   // pas de vidéo : faux match généré
             CreateAudio();
             m_Running = true;
 
             // 3) Dans le noir : installation sur le tabouret (le casque peut mettre un moment à donner sa position),
             //    puis le personnage prend la main sur les bras.
             // Avec l'ouverture, la vue est déjà calée en plan serré sur l'écran (dans l'axe du regard depuis le tabouret).
-            var toEye = m_Anchors.Eye - m_Anchors.LookAt;
-            var viewRot = Quaternion.LookRotation(-toEye.normalized, Vector3.up);
-            m_ClosePos = m_Anchors.LookAt + toEye.normalized * Mathf.Min(CloseDistance(), toEye.magnitude);
-            float black = 1.2f;
-            while (black > 0f)
+            // Plan serré : pile en face de l'écran, à sa hauteur, dans l'axe de sa normale (ni biais ni contre-plongée).
+            // La caméra rejoint ensuite la place du joueur sans quitter le centre de l'écran des yeux.
+            var normal = m_Anchors.Screen != null ? TrailerAnchors.ScreenNormal(m_Anchors, m_Anchors.Screen).normalized : (m_Anchors.Eye - m_Anchors.LookAt).normalized;
+            m_ClosePos = m_Anchors.LookAt + normal * Mathf.Min(CloseDistance(), Vector3.Distance(m_Anchors.Eye, m_Anchors.LookAt));
+            var viewRot = Quaternion.LookRotation(-normal, Vector3.up);
+            // La vidéo doit être prête avant la première image (au plus 4 s d'attente de plus dans le noir).
+            float black = 1.2f, patience = 4f;
+            while (black > 0f || (m_Feed != null && !m_Feed.Prepared && patience > 0f))
             {
                 if (m_Opening) LockView(m_ClosePos, viewRot); else Place();
-                black -= Time.deltaTime; yield return null;
+                black -= Time.deltaTime; if (black <= 0f) patience -= Time.deltaTime;
+                yield return null;
             }
+            if (m_Feed != null) m_Feed.Play();
             m_Ghost = gameObject.AddComponent<TrailerGhost>();
             if (!m_Ghost.Setup(m_Origin, m_Anchors)) { Destroy(m_Ghost); m_Ghost = null; }
             else
             {
                 m_Ghost.Effort += Grunt;
-                m_Ghost.TvHit += () => { m_KeepScreens = false; StartCoroutine(CrowdCut()); };
+                // Faux match : le son se coupe avec l'écran regardé. Vidéo : les autres télés continuent (son réduit).
+                m_Ghost.TvHit += () => { m_KeepScreens = false; if (m_Feed == null) StartCoroutine(CrowdCut()); };
                 m_Ghost.FinalImpact += () => m_Final = true;
                 m_Ghost.Outburst += () => { if (m_Crowd != null) m_Crowd.Panic(HeadPosition); };
             }
@@ -174,25 +226,29 @@ namespace Fragile.Trailer
             }
             else Debug.Log("[Fragile] Trailer : pas de clients dans le bar (Fragile > Trailer > Préparer les clients du bar).");
 
-            // 4) Le match.
+            // 4) Le match. Avec la vidéo, les temps forts sont ceux de la vidéo et l'intro dure exactement m_IntroLength.
+            bool video = m_Feed != null;
+            float goalAt = video ? m_VideoGoalAt : m_GoalAt, endAt = video ? m_VideoRageAt : m_EndAt;
             float t = 0f, open = m_Opening ? m_CloseHold + m_PullBack : 0f;
-            bool chance = false, goal = false, released = !m_Opening;
-            while (t < m_EndAt && !m_Skip)
+            bool chance = video, goal = false, released = !m_Opening;
+            while (t < endAt && !m_Skip)
             {
                 t += Time.deltaTime;
+                if (video && m_Feed.Playing) t = Mathf.Max(t, (float)m_Feed.Time);   // calé sur la vidéo
                 // Ouverture : plan serré sur la télé, puis la caméra recule jusqu'aux yeux du joueur assis ; là seulement
                 // sa tête reprend la main.
                 if (t < open)
                 {
                     float k = Mathf.SmoothStep(0f, 1f, (t - m_CloseHold) / Mathf.Max(m_PullBack, 0.01f));
-                    LockView(Vector3.Lerp(m_ClosePos, m_Anchors.Eye, k), viewRot);
+                    var pos = Vector3.Lerp(m_ClosePos, m_Anchors.Eye, k);
+                    LockView(pos, k <= 0f ? viewRot : Quaternion.LookRotation((m_Anchors.LookAt - pos).normalized, Vector3.up));
                 }
                 else if (!released) { released = true; StartCoroutine(ReleaseView()); }
                 SetOverlay(1f - Mathf.SmoothStep(0f, 1f, t / m_FadeIn), 0f);
-                if (!chance && t >= m_ChanceAt) { chance = true; m_Match.Chance(); StartCoroutine(CrowdSwell(1.9f, 0.6f, 3f)); }
-                if (!goal && t >= m_GoalAt)
+                if (!chance && t >= m_ChanceAt) { chance = true; if (m_Match != null) m_Match.Chance(); StartCoroutine(CrowdSwell(1.9f, 0.6f, 3f)); }
+                if (!goal && t >= goalAt)
                 {
-                    goal = true; m_Match.AwayGoal();
+                    goal = true; if (m_Match != null) m_Match.AwayGoal();
                     if (m_Ghost != null) { m_Ghost.Clench(true); m_Ghost.Tremble = 0.25f; }
                 }
                 KeepPlaced();
@@ -203,25 +259,61 @@ namespace Fragile.Trailer
             if (!m_Skip)
             {
                 // 5) Sifflet final : il pète un câble.
-                m_Match.EndMatch();
-                m_Whistle.Play();
+                if (m_Match != null) m_Match.EndMatch();
+                if (m_Whistle != null) m_Whistle.Play();
                 if (m_Crowd != null) m_Crowd.Stare(HeadPosition);   // tout le monde se tourne vers lui
+                if (video)
+                {
+                    // Le coup final tombe pile pour que le joueur prenne la main à m_IntroLength de la vidéo.
+                    float now = m_Feed.Playing ? (float)m_Feed.Time : t;
+                    m_FinalDeadline = Time.time + Mathf.Max(3f, m_IntroLength - m_BlackHold - now);
+                    if (m_Ghost != null) m_Ghost.FinalAt = m_FinalDeadline;
+                }
                 yield return Rage();
             }
+            if (video)
+            {
+                // Le son de la télé redevient normal ; intro passée : la chaîne saute au moment où le jeu commence.
+                m_Feed.Duck = m_Muffle != null ? MuffledTv : 1f;   // coup final : la télé reste étouffée pendant le noir
+                m_Feed.Cutoff = 22000f;
+                m_Feed.KeepBroken = false;   // en jeu, une télé cassée par le joueur s'éteint pour de bon
+                if (m_Skip) m_Feed.Seek(Mathf.Max(0f, m_IntroLength - 0.2f));
+            }
 
-            // 6) Coupure : noir, le bar est rechargé intact, puis rendu au joueur.
+            // 6) Coupure : noir, puis le bar est rendu au joueur dans l'état où la crise l'a laissé (ou rechargé intact).
             yield return FadeTo(1f, m_Skip ? 0.4f : 0f);
             foreach (var s in new[] { m_TvCrowd, m_Heart, m_Breath, m_Whistle }) if (s != null) s.Stop();
             m_Running = false;
             // Là où la cinématique s'arrête : le joueur reprendra la main au même endroit, tourné pareil.
             m_EndEye = m_Anchors.Eye;
             m_EndForward = m_Ghost != null ? m_Ghost.Forward : Flat(m_Anchors.LookAt - m_Anchors.Eye);
-            if (m_Ghost != null) { Destroy(m_Ghost); m_Ghost = null; }   // ses mains et sa batte disparaissent avec le bar
+            if (m_Ghost != null) { m_Ghost.Restore(); Destroy(m_Ghost); m_Ghost = null; }   // le joueur retrouve ses mains
             if (m_Crowd != null) { Destroy(m_Crowd); m_Crowd = null; }   // plus personne dans la salle quand le joueur prend la main
             float hold = m_Skip ? 0.2f : m_BlackHold;
-            yield return ReloadBar(hold);
+            if (m_KeepWreckedBar) yield return KeepBar(hold);
+            else
+            {
+                double resume = m_Feed != null ? m_Feed.Time : 0;
+                float began = Time.time;
+                yield return ReloadBar(hold);
+                if (video)
+                {
+                    // Le Bar rechargé a retrouvé sa vidéo d'ambiance : la chaîne du Trailer reprend où elle en était.
+                    var a = TrailerAnchors.Find(SceneManager.GetSceneByName(m_BarScene), null);
+                    m_Feed = TrailerTvFeed.Create(a.TvRoot, a.Screens, m_TvClip, m_TvVolume);
+                    if (m_Feed != null) m_Feed.Play(resume + (Time.time - began));
+                }
+            }
             float f = 0f;
-            while (f < m_FadeToBar) { f += Time.deltaTime; SetOverlay(1f - Mathf.SmoothStep(0f, 1f, f / m_FadeToBar), 0f); yield return null; }
+            while (f < m_FadeToBar)
+            {
+                f += Time.deltaTime;
+                SetOverlay(1f - Mathf.SmoothStep(0f, 1f, f / m_FadeToBar), 0f);
+                // Le son revient avec la vue : l'étouffement s'ouvre (plus vite que l'image, pour rendre la main en clair).
+                Unmuffle(Mathf.Clamp01(f / Mathf.Min(1.4f, m_FadeToBar)));
+                yield return null;
+            }
+            Unmuffle(1f);
             if (m_OverlayGo != null) Destroy(m_OverlayGo);
             UnloadTrailer();
         }
@@ -253,8 +345,13 @@ namespace Fragile.Trailer
 
                 // Le son de la télé s'éloigne (effet tunnel), le souffle et le rouge montent ; le centre de la vue
                 // reste dégagé : on doit voir ce que le personnage casse.
-                m_CrowdLevel = Mathf.Min(m_CrowdLevel, Mathf.Lerp(1f, 0.4f, k));
-                m_CrowdFilter.cutoffFrequency = Mathf.Lerp(22000f, 900f, k);
+                // (Avec la vidéo, le son de la télé reste bien présent : il continue pendant toute la crise.)
+                m_CrowdLevel = Mathf.Min(m_CrowdLevel, Mathf.Lerp(1f, m_Feed != null ? 0.75f : 0.4f, k));
+                float cutoff = Mathf.Lerp(22000f, m_Feed != null ? 4500f : 900f, k);
+                if (m_CrowdFilter != null) m_CrowdFilter.cutoffFrequency = cutoff;
+                if (m_Feed != null) { m_Feed.Duck = m_CrowdLevel; m_Feed.Cutoff = cutoff; }
+                // Vidéo : le coup final ne peut pas être en retard (le joueur prend la main à heure fixe).
+                if (m_FinalDeadline > 0f && Time.time >= m_FinalDeadline + 0.3f) m_Final = true;
                 m_Breath.volume = Mathf.Lerp(0.25f, 0.8f, k);
                 m_Breath.pitch = Mathf.Lerp(0.95f, 1.25f, k);
                 SetOverlay(0f, Mathf.Lerp(0.2f, 0.55f, k) * (0.75f + 0.25f * pulse));
@@ -267,7 +364,11 @@ namespace Fragile.Trailer
             }
             if (m_Skip) yield break;
 
-            // Dernier coup de batte : fracas, éclair rouge, noir net.
+            // Coup final : fracas, éclair rouge, noir net... et le « break » : tout le son du bar s'étouffe d'un coup, il ne
+            // reste qu'un choc sourd et un sifflement d'oreille. Le son reviendra avec la vue, au début du jeu.
+            Muffle();
+            if (m_Heart != null) m_Heart.Stop();
+            m_Fx.bypassListenerEffects = true;   // l'impact lui-même reste net
             m_Fx.pitch = 1f;
             var smash = m_SmashClip != null ? m_SmashClip : SfxBank.Pick(SfxBank.VerreVinCasse);
             if (smash == null) smash = SmashSynth.Create();
@@ -282,13 +383,53 @@ namespace Fragile.Trailer
             SetOverlay(1f, 0f);
         }
 
+        /// <summary>Étouffe tout ce que le joueur entend (filtre sur ses oreilles) et joue le choc + sifflement, hors filtre.</summary>
+        void Muffle()
+        {
+            var listener = m_Origin != null && m_Origin.Camera != null ? m_Origin.Camera.GetComponent<AudioListener>() : null;
+            if (listener == null) listener = FindAnyObjectByType<AudioListener>();
+            if (listener != null)
+            {
+                m_Muffle = listener.GetComponent<AudioLowPassFilter>();
+                if (m_Muffle == null) m_Muffle = listener.gameObject.AddComponent<AudioLowPassFilter>();
+                m_Muffle.cutoffFrequency = MuffledCutoff;
+            }
+            if (m_Feed != null) m_Feed.Duck = MuffledTv;
+            m_Stun = Source("Break", Vector3.zero, TrailerSynth.Stun(), false, false);
+            m_Stun.bypassListenerEffects = true;
+            m_Stun.volume = 0.8f;
+            m_Stun.Play();
+        }
+
+        /// <summary>Le son revient (0 = étouffé, 1 = normal) ; à 1 le filtre est retiré.</summary>
+        void Unmuffle(float k)
+        {
+            if (m_Feed != null && (m_Muffle != null || k >= 1f)) m_Feed.Duck = Mathf.Lerp(MuffledTv, 1f, k);
+            if (m_Muffle == null) return;
+            // Ouverture perçue comme régulière : interpolation sur une échelle logarithmique.
+            m_Muffle.cutoffFrequency = MuffledCutoff * Mathf.Pow(22000f / MuffledCutoff, k);
+            if (k >= 1f) { Destroy(m_Muffle); m_Muffle = null; }
+        }
+
+        /// <summary>Pendant l'intro les télés restent accrochées : elles se fissurent et cassent, mais ne tombent pas.</summary>
+        void PinTvs(Scene bar)
+        {
+            if (MountHealth == null) { Debug.LogWarning("[Fragile] Trailer : TvBreakable.m_MountHealth introuvable, les télés peuvent tomber pendant l'intro."); return; }
+            foreach (var tv in FindObjectsByType<Fragile.TV.TvBreakable>(FindObjectsInactive.Exclude))
+            {
+                if (tv.gameObject.scene != bar) continue;
+                m_PinnedTvs.Add((tv, (float)MountHealth.GetValue(tv)));
+                MountHealth.SetValue(tv, float.MaxValue);
+            }
+        }
+
         void Grunt(float strength)
         {
             // Souffle d'effort : la respiration repart, plus aiguë et plus forte.
-            if (m_Fx == null || m_Breath.clip == null) return;
+            Haptic(false, 0.25f * strength, 0.05f);
+            if (m_Fx == null || m_Breath.clip == null) return;   // pas de fichier de souffle : pas de son
             m_Fx.pitch = Random.Range(1.25f, 1.45f);
             m_Fx.PlayOneShot(m_Breath.clip, Mathf.Lerp(0.4f, 0.9f, strength));
-            Haptic(false, 0.25f * strength, 0.05f);
         }
 
         IEnumerator CrowdCut()
@@ -338,7 +479,7 @@ namespace Fragile.Trailer
             // jusqu'à ce que l'écran casse (la télé met alors son propre écran mort).
             if (!m_KeepScreens || m_ScreenMat == null) return;
             foreach (var r in m_Anchors.Screens)
-                if (r != null && r.sharedMaterial != m_ScreenMat) r.sharedMaterial = m_ScreenMat;
+                if (r != null && r.sharedMaterial != m_ScreenMat) { m_ScreenBefore[r] = r.sharedMaterial; r.sharedMaterial = m_ScreenMat; }
         }
 
         // ------------------------------------------------------------------ scènes
@@ -358,7 +499,41 @@ namespace Fragile.Trailer
             yield return null;                             // laisse les Start() du bar s'exécuter
         }
 
-        /// <summary>Le personnage a tout cassé : on décharge ce bar-là et on recharge le vrai, intact, pour le joueur.</summary>
+        /// <summary>
+        /// Le joueur reprend la main dans le bar tel que le personnage l'a laissé : télé cassée, verres brisés, débris.
+        /// Seul ce que l'intro avait emprunté est remis : armes à leur place, écrans encore entiers rendus à la vidéo du
+        /// bar, déplacements, hauteur et aplomb du joueur.
+        /// </summary>
+        IEnumerator KeepBar(float minBlack)
+        {
+            float until = Time.unscaledTime + minBlack;
+            m_KeepScreens = false;
+            foreach (var r in m_Anchors.Screens)
+                if (r != null && r.sharedMaterial == m_ScreenMat && m_ScreenBefore.TryGetValue(r, out var before) && before != null)
+                    r.sharedMaterial = before;   // un écran cassé a déjà son écran mort : on n'y touche pas
+            if (m_TvVideo != null && !m_TvVideo.isPlaying) m_TvVideo.Play();
+            foreach (var go in m_HiddenWeapons) if (go != null) go.SetActive(true);
+            m_HiddenWeapons.Clear();
+            // Télés intactes : elles pourront tomber sous les coups du joueur. Celles que la crise a touchées restent
+            // accrochées pour de bon (elles gardent leur image sous les fissures).
+            var damage = typeof(Fragile.TV.TvBreakable).GetField("m_Damage", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            foreach (var (tv, mount) in m_PinnedTvs)
+                if (tv != null && damage != null && (float)damage.GetValue(tv) <= 0f) MountHealth.SetValue(tv, mount);
+            m_PinnedTvs.Clear();
+            foreach (var b in m_Locomotion) if (b != null) b.enabled = true;
+            m_Locomotion.Clear();
+            if (m_Origin != null)
+            {
+                // D'aplomb, les pieds au sol (l'intro l'avait assis puis levé).
+                var o = m_Origin.transform;
+                o.rotation = Quaternion.Euler(0f, o.eulerAngles.y, 0f);
+                var p = o.position; p.y = m_OriginY; o.position = p;
+            }
+            do { PlaceForGameplay(); yield return null; } while (Time.unscaledTime < until);
+            PlaceForGameplay();
+        }
+
+        /// <summary>Variante : on décharge le bar cassé et on recharge le vrai, intact, pour le joueur.</summary>
         IEnumerator ReloadBar(float minBlack)
         {
             float until = Time.unscaledTime + minBlack;
@@ -401,13 +576,13 @@ namespace Fragile.Trailer
         }
 
         /// <summary>Pendant l'intro : aucune arme dans le bar (armes à feu, batte), le personnage n'a que ses mains.
-        /// Elles sont toutes là en jeu (le Bar est rechargé tel que Tom l'a fait).</summary>
-        static void HideFirearms(Scene bar)
+        /// Elles reviennent à leur place quand le joueur prend la main.</summary>
+        void HideFirearms(Scene bar)
         {
             foreach (var f in FindObjectsByType<Fragile.Weapons.Firearm>(FindObjectsInactive.Exclude))
-                if (f.gameObject.scene == bar) f.gameObject.SetActive(false);
+                if (f.gameObject.scene == bar) { f.gameObject.SetActive(false); m_HiddenWeapons.Add(f.gameObject); }
             foreach (var b in FindObjectsByType<Breaker>(FindObjectsInactive.Exclude))
-                if (b.gameObject.scene == bar && b.GetComponent<Fragile.Grab.GripSurface>() != null) b.gameObject.SetActive(false);
+                if (b.gameObject.scene == bar && b.GetComponent<Fragile.Grab.GripSurface>() != null) { b.gameObject.SetActive(false); m_HiddenWeapons.Add(b.gameObject); }
         }
 
         Vector3 HeadPosition => m_Origin != null && m_Origin.Camera != null ? m_Origin.Camera.transform.position : m_Anchors.Eye;
@@ -417,6 +592,13 @@ namespace Fragile.Trailer
         void UnloadTrailer()
         {
             m_Running = false;
+            // Le jeu commence : l'outro se déclenchera toute seule (objet persistant, hors de la scène Trailer).
+            if (m_GameplayDuration > 0f)
+            {
+                var outro = TrailerOutro.Schedule(m_GameplayDuration, m_UnlitShader, m_OverlayShader);
+                outro.Screen = m_PhoneScreen; outro.Video = m_PhoneVideo;
+                outro.WatchDuration = m_PhoneDuration; outro.QuitAtEnd = m_QuitAtEnd;
+            }
             // Décharge la scène Trailer (et ce composant) : il ne reste que le Bar.
             if (SceneManager.sceneCount > 1) SceneManager.UnloadSceneAsync(gameObject.scene);
         }
@@ -541,8 +723,9 @@ namespace Fragile.Trailer
             m_Match.Goal += () => StartCoroutine(CrowdSwell(2.4f, 0.3f, 4f));
             m_Match.Build(m_UnlitShader);
 
-            var video = m_Anchors.TvRoot.GetComponentInChildren<VideoPlayer>();
-            if (video != null) video.Pause();
+            m_TvVideo = m_Anchors.TvRoot.GetComponentInChildren<VideoPlayer>();
+            if (m_TvVideo != null) m_TvVideo.Pause();
+            foreach (var r in m_Anchors.Screens) if (r != null) m_ScreenBefore[r] = r.sharedMaterial;
 
             m_ScreenMat = new Material(m_Anchors.Screens[0].sharedMaterial) { name = "Écran (Trailer)" };
             m_ScreenMat.SetTexture("_BaseMap", m_Match.Texture);
@@ -555,15 +738,16 @@ namespace Fragile.Trailer
         {
             var tvPos = m_Anchors.TvRoot.position;
             tvPos.y = m_Anchors.LookAt.y;
-            m_TvCrowd = Source("Foule (télé)", tvPos, m_CrowdClip != null ? m_CrowdClip : TrailerSynth.Crowd(), true, true);
+            m_Heart = Source("Cœur", Vector3.zero, m_HeartClip != null ? m_HeartClip : TrailerSynth.Heartbeat(), false, false);
+            m_Breath = Source("Souffle", Vector3.zero, m_BreathClip, true, false);   // plus de souffle généré par le code (bruit désagréable)
+            m_Fx = Source("Fracas", Vector3.zero, null, false, false);
+            if (m_Feed != null) return;   // la vidéo a son propre son : ni foule ni sifflet générés
+            m_TvCrowd = Source("Foule (télé)", tvPos, m_CrowdClip, true, true);   // plus de foule générée par le code
             m_CrowdFilter = m_TvCrowd.gameObject.AddComponent<AudioLowPassFilter>();
             m_CrowdFilter.cutoffFrequency = 22000f;
             m_TvCrowd.Play();
             m_Whistle = Source("Sifflet (télé)", tvPos, m_WhistleClip != null ? m_WhistleClip : TrailerSynth.Whistle(), false, true);
             m_Whistle.volume = 0.7f;
-            m_Heart = Source("Cœur", Vector3.zero, m_HeartClip != null ? m_HeartClip : TrailerSynth.Heartbeat(), false, false);
-            m_Breath = Source("Souffle", Vector3.zero, m_BreathClip != null ? m_BreathClip : TrailerSynth.Breath(), true, false);
-            m_Fx = Source("Fracas", Vector3.zero, null, false, false);
         }
 
         AudioSource Source(string name, Vector3 pos, AudioClip clip, bool loop, bool spatial)

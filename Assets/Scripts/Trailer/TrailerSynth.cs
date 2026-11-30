@@ -76,6 +76,28 @@ namespace Fragile.Trailer
             return Make("Sifflet", d);
         }
 
+        /// <summary>
+        /// Le « break » du coup final : un choc très grave, puis un sifflement d'oreille aigu qui s'éteint lentement
+        /// (comme après un grand bruit). Sons purs uniquement : aucun souffle.
+        /// </summary>
+        public static AudioClip Stun(float seconds = 3.4f)
+        {
+            int n = (int)(Rate * seconds);
+            var d = new float[n];
+            for (int i = 0; i < n; i++)
+            {
+                float t = i / (float)Rate;
+                // Choc grave qui descend (38 -> 26 Hz) et meurt en une demi-seconde.
+                float boom = Mathf.Sin(2f * Mathf.PI * (26f * t + 12f * (1f - Mathf.Exp(-t * 9f)) / 9f)) * Mathf.Exp(-t * 5f);
+                // Sifflement : deux aigus voisins (léger battement), montée brève puis longue extinction.
+                float env = (1f - Mathf.Exp(-t * 25f)) * Mathf.Exp(-t * 1.25f) * Mathf.Clamp01((seconds - t) / 0.4f);
+                float ring = (Mathf.Sin(2f * Mathf.PI * 3150f * t) + 0.6f * Mathf.Sin(2f * Mathf.PI * 3163f * t)) * env;
+                d[i] = boom * 0.9f + ring * 0.16f;
+            }
+            Normalize(d, 0.9f);
+            return Make("Break", d);
+        }
+
         /// <summary>Un battement « poum-poum » sourd (deux chocs graves).</summary>
         public static AudioClip Heartbeat()
         {

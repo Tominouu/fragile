@@ -120,3 +120,8 @@ UpgradeLog*.htm
 /Assets/Bar/Audio/What_To_Do_AndME_Remix.mp3
 /Assets/Bar/Audio/What_To_Do_AndME_Remix.mp3.meta
 /Assets/Bar/TV/Video/*
+
+# Vidéos du Trailer (télés et téléphone) : extraits sous droits, gardés en local (dépôt public).
+# À copier à la main dans Assets/Trailer/Resources/TrailerVideo/ (intro.mp4, outro.mp4). Sans elles : faux match généré.
+/Assets/Trailer/Resources/TrailerVideo/*.mp4
+/Assets/Trailer/Resources/TrailerVideo/*.mp4.meta

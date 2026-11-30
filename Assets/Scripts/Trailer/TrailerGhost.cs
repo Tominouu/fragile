@@ -39,6 +39,7 @@ namespace Fragile.Trailer
             public Quaternion Rot = Quaternion.identity;
             public float Trigger = 0.2f, Grip = 0.3f, TriggerT = 0.2f, GripT = 0.3f;
             public IXRSelectInteractable Held;
+            public readonly List<Collider> Ghosted = new List<Collider>();   // colliders de l'objet tenu, neutralisés
             public Vector3 World, Velocity;     // position monde (paume) et vitesse, pour pousser les objets
         }
 
@@ -54,6 +55,16 @@ namespace Fragile.Trailer
         /// <summary>Tremblement de rage des mains (0..1).</summary>
         public float Tremble;
 
+        /// <summary>
+        /// Instant (Time.time) où le coup final doit tomber, 0 = quand la crise est finie. Avec la vidéo des télés, l'intro
+        /// dure un temps précis : la crise saute des gestes si elle est en retard et en ajoute si elle est en avance.
+        /// </summary>
+        public float FinalAt;
+        const float FinalMove = 0.85f;      // durée du coup final (bras levés puis abattus)
+
+        /// <summary>Reste-t-il au moins <paramref name="seconds"/> avant de devoir lancer le coup final ?</summary>
+        bool Has(float seconds) => FinalAt <= 0f || FinalAt - Time.time > seconds + FinalMove;
+
         /// <summary>Direction du corps (vers le comptoir / la télé), à plat.</summary>
         public Vector3 Forward => m_BodyRot * Vector3.forward;
 
@@ -66,6 +77,7 @@ namespace Fragile.Trailer
         float m_Top = -0.3f, m_Edge = 0.45f;    // dessus et bord du comptoir, repère corps
         readonly HashSet<UnityEngine.Object> m_Struck = new HashSet<UnityEngine.Object>();
         readonly List<Behaviour> m_Disabled = new List<Behaviour>();
+        readonly List<(XRInputButtonReader reader, XRInputButtonReader.InputSourceMode mode)> m_Inputs = new List<(XRInputButtonReader, XRInputButtonReader.InputSourceMode)>();
         readonly HashSet<XRBaseInteractable> m_Used = new HashSet<XRBaseInteractable>();   // déjà lancés / fracassés
 
         const float PalmRoll = 90f;             // rotation de la manette pour une main à plat (paume vers le bas)
@@ -136,11 +148,40 @@ namespace Fragile.Trailer
             {
                 if (i != arm.Interactor) { Disable(i); continue; }
                 var input = arm.Interactor;
-                input.selectInput.inputSourceMode = XRInputButtonReader.InputSourceMode.Unused;
-                input.activateInput.inputSourceMode = XRInputButtonReader.InputSourceMode.Unused;
-                if (input is NearFarInteractor nf) nf.uiPressInput.inputSourceMode = XRInputButtonReader.InputSourceMode.Unused;
+                Mute(input.selectInput);
+                Mute(input.activateInput);
+                if (input is NearFarInteractor nf) Mute(nf.uiPressInput);
             }
             return arm;
+        }
+
+        void Mute(XRInputButtonReader reader)
+        {
+            m_Inputs.Add((reader, reader.inputSourceMode));
+            reader.inputSourceMode = XRInputButtonReader.InputSourceMode.Unused;
+        }
+
+        /// <summary>
+        /// Fin de l'intro : le joueur retrouve ses mains dans le MÊME bar (il n'est plus rechargé). Ce qui est tenu est
+        /// lâché, les boutons, le suivi des manettes et les interactors sont rétablis. À appeler avant de détruire ce composant.
+        /// </summary>
+        public void Restore()
+        {
+            StopAllCoroutines();
+            Tremble = 0f;
+            foreach (var a in new[] { m_L, m_R })
+            {
+                if (a == null) continue;
+                PassThrough(a, null, false);
+                EndManual(a);
+                a.Held = null;
+                if (a.Hand != null) { if (a.Hand.isHolding) a.Hand.EndGrab(); a.Hand.ResetPose(); }
+            }
+            foreach (var (reader, mode) in m_Inputs) reader.inputSourceMode = mode;
+            m_Inputs.Clear();
+            foreach (var b in m_Disabled) if (b != null) b.enabled = true;
+            m_Disabled.Clear();
+            m_L = m_R = null;
         }
 
         void Disable(Behaviour b)
@@ -202,7 +243,7 @@ namespace Fragile.Trailer
         Vector3 World(Vector3 body) => m_BodyPos + m_BodyRot * body;
         Vector3 Dir(Vector3 body) => m_BodyRot * body;
 
-        void Update() => Apply(Time.deltaTime);
+        void Update() { if (m_L == null) return; WatchHeld(); Apply(Time.deltaTime); }
 
         /// <summary>Replace les mains après un déplacement du XR Origin dans la même image (ouverture du Trailer).</summary>
         public void Refresh() => Apply(0f);
@@ -308,7 +349,7 @@ namespace Fragile.Trailer
             yield return Move(a, body, rot, dur * 0.4f, Out);
             if (a.Interactor == null) yield break;
             a.Interactor.StartManualInteraction((IXRSelectInteractable)target);
-            if (a.Interactor.IsSelecting((IXRSelectInteractable)target)) a.Held = target;
+            if (a.Interactor.IsSelecting((IXRSelectInteractable)target)) { a.Held = target; PassThrough(a, target, true); }
             yield return Wait(0.12f);
         }
 
@@ -318,16 +359,74 @@ namespace Fragile.Trailer
         /// <summary>L'objet tenu a cassé dans la main (il a heurté quelque chose pendant le geste) : la main se libère et revient.</summary>
         IEnumerator Dropped(Arm a)
         {
-            if (a.Interactor != null && a.Held != null) a.Interactor.EndManualInteraction();
+            EndManual(a);
             a.Held = null;
+            a.Ghosted.Clear();
             yield return Move(a, Rest(a.Left) + Vector3.up * 0.12f, Fist(a.Left), 0.3f, Out);
             Fingers(a, 1f, 1f);
+        }
+
+        /// <summary>
+        /// Termine la prise manuelle XRI, même si l'objet a cassé dans la main (Breakable a alors déjà annulé la sélection,
+        /// et l'objet est détruit 0,1 s plus tard). Sans cela, l'interactor reste « en prise manuelle » : XRI lèverait une
+        /// exception sur l'objet détruit, ou saisirait tout seul ce qui passe sous la main.
+        /// </summary>
+        static void EndManual(Arm a)
+        {
+            if (a.Interactor == null || !a.Interactor.isPerformingManualInteraction) return;
+            bool stillHeld = a.Held is XRBaseInteractable held && held != null && a.Interactor.IsSelecting(a.Held);
+            if (stillHeld) { a.Interactor.EndManualInteraction(); return; }
+            // Plus rien à lâcher : XRI écrirait un avertissement sans objet (ou une exception si l'objet est détruit).
+            var logger = Debug.unityLogger;
+            bool was = logger.logEnabled;
+            logger.logEnabled = false;
+            try { a.Interactor.EndManualInteraction(); }
+            catch (Exception) { }
+            finally { logger.logEnabled = was; }
+            if (!a.Interactor.isPerformingManualInteraction) return;
+            // L'appel a échoué en route : on remet l'interactor au repos à la main.
+            const System.Reflection.BindingFlags f = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            typeof(XRBaseInteractor).GetField("m_IsPerformingManualInteraction", f)?.SetValue(a.Interactor, false);
+            typeof(XRBaseInteractor).GetField("m_ManualInteractionInteractable", f)?.SetValue(a.Interactor, null);
+        }
+
+        /// <summary>Chaque image : un objet tenu qui vient de casser est lâché tout de suite (avant sa destruction).</summary>
+        void WatchHeld()
+        {
+            foreach (var a in new[] { m_L, m_R })
+            {
+                if (a == null || a.Held == null) continue;
+                if (Alive(a.Held as XRBaseInteractable)) continue;
+                EndManual(a);
+                a.Held = null;
+                a.Ghosted.Clear();
+            }
+        }
+
+        /// <summary>
+        /// Tant que le personnage tient l'objet, il ne heurte rien (colliders en déclencheurs) : sinon un geste rapide le
+        /// cassait dans la main contre un verre voisin ou le comptoir, avant le lancer.
+        /// </summary>
+        static void PassThrough(Arm a, XRBaseInteractable item, bool on)
+        {
+            if (on)
+            {
+                a.Ghosted.Clear();
+                foreach (var c in item.GetComponentsInChildren<Collider>())
+                    if (!c.isTrigger) { c.isTrigger = true; a.Ghosted.Add(c); }
+            }
+            else
+            {
+                foreach (var c in a.Ghosted) if (c != null) c.isTrigger = false;
+                a.Ghosted.Clear();
+            }
         }
 
         void Release(Arm a)
         {
             if (a.Held == null || a.Interactor == null) return;
-            a.Interactor.EndManualInteraction();
+            PassThrough(a, null, false);   // l'objet redevient solide au moment où il part
+            EndManual(a);
             a.Held = null;
             Fingers(a, 0.1f, 0.1f);
         }
@@ -365,16 +464,16 @@ namespace Fragile.Trailer
             var thrown = 0;
             foreach (var item in Throwables())
             {
-                if (thrown >= 2) break;
+                if (thrown >= 2 || !Has(1.9f + 2.3f)) break;   // garder le temps de se lever et de balayer
                 yield return Throw(m_R, item.Item1, item.Item2);
                 thrown++;
             }
 
             // 4) Il se lève.
-            yield return StandUp(0.15f, 0.12f, 0.7f);
+            if (Has(1.0f)) yield return StandUp(0.15f, 0.12f, 0.7f);
 
             // 5) Revers de la main gauche : tout ce qui est sur le comptoir vole.
-            if (m_HasCounter) yield return Sweep(m_L);
+            if (m_HasCounter && Has(1.3f)) yield return Sweep(m_L);
 
 
             // 6) À mains nues jusqu'au bout : bouteilles fracassées, coups de poing, coup final.
@@ -500,13 +599,17 @@ namespace Fragile.Trailer
         /// <summary>La fin de la crise, sans aucune arme : bouteilles fracassées, coups de poing, double coup final.</summary>
         IEnumerator BareHands()
         {
-            if (!m_HasCounter) { yield return Slam(m_R, 0.1f, 1f); FinalImpact?.Invoke(); yield break; }
+            if (!m_HasCounter)
+            {
+                while (FinalAt > 0f && Has(0.5f)) yield return null;
+                yield return Slam(m_R, 0.1f, 1f); FinalImpact?.Invoke(); yield break;
+            }
 
             // Ce qui reste à portée : saisi et fracassé sur le marbre, main droite puis main gauche.
             int smashed = 0;
             foreach (var item in Throwables())
             {
-                if (smashed >= 2) break;
+                if (smashed >= 2 || !Has(1.5f)) break;
                 yield return SmashOnCounter(smashed % 2 == 0 ? m_R : m_L, item.Item1, item.Item2);
                 smashed++;
             }
@@ -515,11 +618,14 @@ namespace Fragile.Trailer
             int punches = 0;
             foreach (var target in PunchTargets())
             {
-                if (punches >= 4) break;
+                if (punches >= (FinalAt > 0f ? 10 : 4) || !Has(0.6f)) break;
                 yield return Punch(punches % 2 == 0 ? m_R : m_L, target);
                 punches++;
             }
-            if (punches == 0) { yield return Slam(m_R, 0.12f, 1f); yield return Slam(m_L, 0.12f, 1f); }
+            if (punches == 0 && FinalAt <= 0f) { yield return Slam(m_R, 0.12f, 1f); yield return Slam(m_L, 0.12f, 1f); }
+            // En avance sur la vidéo : il continue de marteler le comptoir, puis attend l'instant exact.
+            for (int i = 0; FinalAt > 0f && Has(0.55f); i++) yield return Slam(i % 2 == 0 ? m_R : m_L, 0.14f, 1f);
+            while (FinalAt > 0f && Has(0f)) yield return null;
 
             // Le dernier : poings joints levés au-dessus de la tête, abattus sur le comptoir. Coupure à l'impact.
             Fingers(m_R, 1f, 1f); Fingers(m_L, 1f, 1f);

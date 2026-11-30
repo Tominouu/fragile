@@ -29,13 +29,16 @@ namespace Fragile.Trailer
         Vector3 m_RoomCenter;
         float m_FloorY;
         int m_Total, m_Left;
-        AudioSource m_Murmur;
+        AudioSource m_Murmur, m_Commotion;
+        const float MurmurVolume = 0.7f, CommotionVolume = 0.85f;
 
         // Sortie.
         Vector3 m_DoorCenter, m_DoorIn;      // centre de la porte (au sol), normale vers l'intérieur
         Transform m_DoorPivot;
+        readonly List<Renderer> m_HiddenDoor = new List<Renderer>();          // vrai battant, caché pendant l'intro
+        readonly List<Collider> m_HiddenDoorCols = new List<Collider>();
         float m_DoorAngle;
-        bool m_DoorOpen;
+        bool m_DoorOpen, m_Panicked;
 
         // Grille de fuite.
         const float Cell = 0.25f;
@@ -313,8 +316,8 @@ namespace Fragile.Trailer
                     copy.transform.position = r.bounds.center;
                     copy.transform.localScale = r.bounds.size;
                     copy.GetComponent<Renderer>().sharedMaterial = r.sharedMaterial;
-                    r.enabled = false;
-                    foreach (var col in r.GetComponents<Collider>()) col.enabled = false;
+                    r.enabled = false; m_HiddenDoor.Add(r);
+                    foreach (var col in r.GetComponents<Collider>()) if (col.enabled) { col.enabled = false; m_HiddenDoorCols.Add(col); }
                 }
                 // Le battant s'ouvre vers l'extérieur (hors de la salle).
                 var probe = Quaternion.AngleAxis(100f, Vector3.up) * (lb.center - hinge);
@@ -521,6 +524,8 @@ namespace Fragile.Trailer
         /// <summary>Panique : les plus proches détalent les premiers, les autres suivent par vagues.</summary>
         public void Panic(Vector3 head)
         {
+            m_Panicked = true;   // les conversations s'arrêtent net, place aux cris
+            PlayCommotion();
             var rng = new System.Random(42);
             foreach (var c in m_Clients)
             {
@@ -580,8 +585,12 @@ namespace Fragile.Trailer
         /// <summary>Le brouhaha baisse avec la salle qui se vide ; la porte s'ouvre quand le premier fuyard arrive.</summary>
         void Update()
         {
+            float present = m_Left / (float)Mathf.Max(1, m_Total);
             if (m_Murmur != null)
-                m_Murmur.volume = Mathf.MoveTowards(m_Murmur.volume, 0.22f * m_Left / Mathf.Max(1, m_Total), Time.deltaTime * 0.3f);
+                m_Murmur.volume = Mathf.MoveTowards(m_Murmur.volume, m_Panicked ? 0f : MurmurVolume, Time.deltaTime * (m_Panicked ? 1.5f : 0.3f));
+            // Les cris s'éloignent avec les fuyards (il en reste un fond tant que le son n'est pas fini).
+            if (m_Commotion != null)
+                m_Commotion.volume = Mathf.MoveTowards(m_Commotion.volume, CommotionVolume * Mathf.Lerp(0.25f, 1f, present), Time.deltaTime * 0.6f);
             if (m_DoorOpen || m_DoorPivot == null) return;
             foreach (var c in m_Clients)
                 if (c != null && c.State == BarClient.Mode.Fleeing && Vector3.Distance(Flat3(c.transform.position), Flat3(m_DoorCenter)) < 1.6f)
@@ -596,7 +605,11 @@ namespace Fragile.Trailer
             // Clients, porte animée, couloir et brouhaha disparaissent avec la foule.
             if (m_Root != null) Destroy(m_Root.gameObject);
             if (m_DoorPivot != null) Destroy(m_DoorPivot.gameObject);
+            // Le vrai battant du Bar revient (le Bar n'est plus rechargé après l'intro) : porte refermée.
+            foreach (var r in m_HiddenDoor) if (r != null) r.enabled = true;
+            foreach (var c in m_HiddenDoorCols) if (c != null) c.enabled = true;
             if (m_Murmur != null) Destroy(m_Murmur.gameObject);
+            if (m_Commotion != null) Destroy(m_Commotion.gameObject);
             var dark = transform.Find("Couloir sombre (Trailer)");
             if (dark != null) Destroy(dark.gameObject);
         }
@@ -605,19 +618,35 @@ namespace Fragile.Trailer
 
         void CreateMurmur()
         {
-            // Brouhaha du bar plein (foule générée, assourdie) : il baisse à mesure que la salle se vide.
-            var go = new GameObject("Brouhaha du bar");
+            // Brouhaha du bar plein (enregistrement : Resources/TrailerAudio/bar) : il baisse à mesure que la salle se vide.
+            // Pas de fichier = pas de brouhaha (l'ancien bruit généré par le code a été retiré : il soufflait).
+            var clip = Resources.Load<AudioClip>("TrailerAudio/bar");
+            if (clip == null) return;
+            m_Murmur = Ambience("Brouhaha du bar", clip, true, MurmurVolume);
+            m_Murmur.Play();
+        }
+
+        /// <summary>Mouvement de foule (cris, bousculade) quand le personnage pète un câble : Resources/TrailerAudio/panique.</summary>
+        void PlayCommotion()
+        {
+            if (m_Commotion != null) return;
+            var clip = Resources.Load<AudioClip>("TrailerAudio/panique");
+            if (clip == null) return;
+            m_Commotion = Ambience("Panique des clients", clip, false, CommotionVolume);
+            m_Commotion.Play();
+        }
+
+        AudioSource Ambience(string name, AudioClip clip, bool loop, float volume)
+        {
+            var go = new GameObject(name);
             go.transform.SetParent(transform, false);
             go.transform.position = m_RoomCenter + Vector3.up * 1.4f;
-            m_Murmur = go.AddComponent<AudioSource>();
-            m_Murmur.clip = TrailerSynth.Crowd(7f);
-            m_Murmur.loop = true;
-            m_Murmur.pitch = 0.82f;
-            m_Murmur.spatialBlend = 0.6f;
-            m_Murmur.minDistance = 4f; m_Murmur.maxDistance = 20f;
-            m_Murmur.volume = 0.22f;
-            go.AddComponent<AudioLowPassFilter>().cutoffFrequency = 1600f;
-            m_Murmur.Play();
+            var s = go.AddComponent<AudioSource>();
+            s.clip = clip; s.loop = loop; s.playOnAwake = false;
+            s.spatialBlend = 0.35f;    // surtout « autour » du joueur, un peu situé dans la salle
+            s.minDistance = 4f; s.maxDistance = 25f; s.dopplerLevel = 0f;
+            s.volume = volume;
+            return s;
         }
     }
 }

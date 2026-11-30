@@ -124,7 +124,7 @@ namespace Fragile.Trailer
         }
 
         /// <summary>Normale du côté visible : le quad regarde vers l'extérieur du bloc de télés.</summary>
-        static Vector3 ScreenNormal(TrailerAnchors a, Renderer screen)
+        public static Vector3 ScreenNormal(TrailerAnchors a, Renderer screen)
         {
             var n = -screen.transform.forward;
             if (a.TvRoot != null)
