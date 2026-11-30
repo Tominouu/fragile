@@ -3,7 +3,8 @@ using UnityEngine;
 namespace Fragile.Music
 {
     /// <summary>
-    /// Platine vinyle : un bouton lance ou arrête, une molette règle le volume.
+    /// Platine vinyle : un bouton lance ou arrête, un autre passe au morceau suivant, une molette règle le volume.
+    /// Les morceaux sont tous les sons du dossier Assets/Resources/Musique (ordre alphabétique) : il suffit d'y glisser des fichiers.
     /// Le disque prend de la vitesse, le bras se pose sur le sillon et avance avec le morceau,
     /// l'afficheur suit la musique ; à l'arrêt, le son ralentit comme un vrai plateau qu'on freine.
     /// </summary>
@@ -13,6 +14,8 @@ namespace Fragile.Music
         [SerializeField] AudioSource m_Music;
         [SerializeField] AudioSource m_Crackle;
         [SerializeField, Range(0f, 1f)] float m_MaxVolume = 0.9f;
+        [Tooltip("Dossier sous Resources d'où viennent les morceaux.")]
+        [SerializeField] string m_MusicFolder = "Musique";
 
         [Header("Disque")]
         [SerializeField] Transform m_Record;
@@ -40,8 +43,11 @@ namespace Fragile.Music
         float m_Speed;              // 0..1 : vitesse du plateau
         float m_Angle;              // rotation du disque
         float m_ArmAngle, m_Lift;   // bras
-        float m_Volume = 0.6f, m_VolumeShown = -10f;
-        bool m_Started;
+        float m_Volume = 0.6f;
+        float m_Gauge, m_GaugeShown = -10f;   // jauge affichée sur l'égaliseur (volume ou numéro du morceau)
+        bool m_Started, m_Paused;
+        AudioClip[] m_Playlist = new AudioClip[0];
+        int m_Track;
         Quaternion m_RecordRest;
         Vector3 m_ArmRestPos; Quaternion m_ArmRestRot;
         readonly float[] m_Spectrum = new float[512];
@@ -67,6 +73,7 @@ namespace Fragile.Music
             for (int i = 0; i < m_Bars.Length; i++) m_BarHeights[i] = m_Bars[i].localScale.y;
             m_Crackle.clip = CreateCrackle();
             m_Crackle.loop = true;
+            LoadPlaylist();
             SetBars();
         }
 
@@ -83,9 +90,40 @@ namespace Fragile.Music
         /// <summary>Molette de volume (0..1).</summary>
         public void SetVolume(float v)
         {
-            if (Time.timeSinceLevelLoad > 1f) m_VolumeShown = Time.time;
+            if (Time.timeSinceLevelLoad > 1f) ShowGauge(v);
             m_Volume = v;
         }
+
+        /// <summary>Bouton « morceau suivant » : le bras se relève et repart au bord du disque.</summary>
+        public void NextTrack()
+        {
+            if (m_Playlist.Length == 0) return;
+            SelectTrack((m_Track + 1) % m_Playlist.Length);
+            ShowGauge((m_Track + 1f) / m_Playlist.Length);
+            if (m_On) m_Phase = Phase.Lifting;                       // relève, déplace, repose
+            else if (m_Phase == Phase.Braking) m_Phase = Phase.Returning;
+        }
+
+        void LoadPlaylist()
+        {
+            var clips = Resources.LoadAll<AudioClip>(m_MusicFolder);
+            System.Array.Sort(clips, (a, b) => string.Compare(a.name, b.name, System.StringComparison.OrdinalIgnoreCase));
+            if (clips.Length == 0 && m_Music.clip != null) clips = new[] { m_Music.clip };   // dossier vide : le morceau de la scène
+            m_Playlist = clips;
+            int current = System.Array.IndexOf(clips, m_Music.clip);
+            if (clips.Length > 0) SelectTrack(current >= 0 ? current : 0);
+        }
+
+        void SelectTrack(int i)
+        {
+            m_Track = i;
+            m_Music.Stop();
+            m_Music.clip = m_Playlist[i];
+            m_Music.loop = m_Playlist.Length == 1;    // plusieurs morceaux : on enchaîne
+            m_Started = m_Paused = false;
+        }
+
+        void ShowGauge(float v) { m_Gauge = v; m_GaugeShown = Time.time; }
 
         void Update()
         {
@@ -164,9 +202,17 @@ namespace Fragile.Music
 
             if (needleDown && m_Speed > 0.02f)
             {
+                if (m_Started && !m_Paused && !m_Music.isPlaying && m_Playlist.Length > 1)
+                {
+                    // Fin du morceau : le suivant démarre, le bras revient au bord.
+                    SelectTrack((m_Track + 1) % m_Playlist.Length);
+                    m_Phase = Phase.Lifting;
+                    return;
+                }
                 if (!m_Music.isPlaying)
                 {
-                    if (m_Started) m_Music.UnPause(); else { m_Music.Play(); m_Started = true; }
+                    if (m_Paused) m_Music.UnPause(); else m_Music.Play();
+                    m_Started = true; m_Paused = false;
                 }
                 if (!m_Crackle.isPlaying) m_Crackle.Play();
                 m_Music.pitch = m_Crackle.pitch = Mathf.Max(0.02f, m_Speed);
@@ -175,7 +221,7 @@ namespace Fragile.Music
             }
             else
             {
-                if (m_Music.isPlaying) m_Music.Pause();
+                if (m_Music.isPlaying) { m_Music.Pause(); m_Paused = true; }
                 if (m_Crackle.isPlaying) m_Crackle.Pause();
             }
         }
@@ -184,7 +230,7 @@ namespace Fragile.Music
         {
             int n = m_Bars.Length;
             if (n == 0) return;
-            bool volume = Time.time - m_VolumeShown < 1.2f;
+            bool volume = Time.time - m_GaugeShown < 1.2f;
             bool live = m_Music.isPlaying;
             if (live && !volume)
             {
@@ -194,7 +240,7 @@ namespace Fragile.Music
             for (int i = 0; i < n; i++)
             {
                 float target = 0f;
-                if (volume) target = Mathf.Clamp01(m_Volume * n - i);   // jauge de volume pendant le réglage
+                if (volume) target = Mathf.Clamp01(m_Gauge * n - i);    // jauge : volume ou position dans la liste
                 else if (live)
                 {
                     // Bandes logarithmiques, des graves aux aigus.

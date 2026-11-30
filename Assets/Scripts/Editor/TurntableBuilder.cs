@@ -9,7 +9,7 @@ using UnityEngine;
 namespace Fragile.EditorTools
 {
     /// <summary>
-    /// Fragile > Animer la platine vinyle : branche le bouton marche/arrêt, la molette de volume, le disque,
+    /// Fragile > Animer la platine vinyle : branche le bouton marche/arrêt, le bouton « suivant », la molette de volume, le disque,
     /// le bras, l'égaliseur et le son sur le modèle de platine de la scène. Relançable (repart à neuf).
     /// </summary>
     public static class TurntableBuilder
@@ -17,7 +17,7 @@ namespace Fragile.EditorTools
         const string Root = "Vinyl_Record_Player_Retro_Turntable_002";
         const string Part = "Vinyl Record Player Retro Turntable.";
         const string Folder = "Assets/Bar/Vinyle";
-        const string Song = "Assets/Bar/Audio/What_To_Do_AndME_Remix.mp3";
+        const string Song = "Assets/Resources/Musique/What_To_Do_AndME_Remix.mp3";
 
         // Panneau incliné à 45°, dans le repère de la platine : T monte le long du panneau, N en sort.
         static readonly Vector3 N = new Vector3(0f, 1f, 1f).normalized, T = new Vector3(0f, 1f, -1f).normalized;
@@ -55,7 +55,7 @@ namespace Fragile.EditorTools
             var ledOff = Lit("Bouton_Veille", new Color(0.55f, 0.12f, 0.06f), new Color(0.55f, 0.07f, 0.03f));
             var ledOn = Lit("Bouton_Marche", new Color(0.15f, 0.6f, 0.2f), new Color(0.12f, 1.0f, 0.25f));
             var caps = SplitButtons(rt, buttons);
-            PanelButton play = null; Renderer led = null;
+            PanelButton play = null, next = null; Renderer led = null;
             for (int i = 0; i < caps.Count; i++)
             {
                 var (mesh, b) = caps[i];
@@ -67,13 +67,13 @@ namespace Fragile.EditorTools
                 cap.gameObject.AddComponent<MeshFilter>().sharedMesh = mesh;
                 var r = cap.gameObject.AddComponent<MeshRenderer>();
                 r.sharedMaterial = i == 0 ? ledOff : steel;
-                if (i != 0) continue;   // une seule touche active pour l'instant : celle à côté de l'afficheur
+                if (i > 1) continue;   // touches actives : marche/arrêt (à côté de l'afficheur), puis morceau suivant
                 var col = btn.gameObject.AddComponent<BoxCollider>();
                 col.size = new Vector3(w, h, 0.02f);
-                play = btn.gameObject.AddComponent<PanelButton>();
-                play.Setup(cap, new Vector2(w * 0.5f + 0.006f, h * 0.5f + 0.006f), 0.005f);
-                play.colliders.Add(col);
-                led = r;
+                var pb = btn.gameObject.AddComponent<PanelButton>();
+                pb.Setup(cap, new Vector2(w * 0.5f + 0.006f, h * 0.5f + 0.006f), 0.005f);
+                pb.colliders.Add(col);
+                if (i == 0) { play = pb; led = r; } else next = pb;
             }
 
             // ---------------- molette de volume (la première)
@@ -141,6 +141,7 @@ namespace Fragile.EditorTools
             var table = root.AddComponent<Turntable>();
             table.Setup(music, crackle, record, arm, pivot, head, outer, inner, bars, led, ledOff, ledOn);
             UnityEventTools.AddPersistentListener(play.pressed, table.Toggle);
+            UnityEventTools.AddPersistentListener(next.pressed, table.NextTrack);
             UnityEventTools.AddPersistentListener(volume.valueChanged, table.SetVolume);
 
             AssetDatabase.SaveAssets();
@@ -292,16 +293,7 @@ namespace Fragile.EditorTools
 
         static AudioClip ImportSong()
         {
-            if (AssetImporter.GetAtPath(Song) is AudioImporter imp)
-            {
-                var s = imp.defaultSampleSettings;
-                s.loadType = AudioClipLoadType.Streaming;       // long morceau : lu au fil de l'eau, presque pas de mémoire
-                s.compressionFormat = AudioCompressionFormat.Vorbis;
-                s.quality = 0.6f;
-                s.preloadAudioData = false;
-                imp.defaultSampleSettings = s;
-                imp.SaveAndReimport();
-            }
+            // Réglages d'import : voir MusicImport (appliqués à tout le dossier Musique).
             return AssetDatabase.LoadAssetAtPath<AudioClip>(Song);
         }
 

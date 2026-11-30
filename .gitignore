@@ -117,6 +117,6 @@ InitTestScene*.unity*
 UpgradeLog*.htm
 
 # Médias sous droits : gardés en local (dépôt public)
-/Assets/Bar/Audio/What_To_Do_AndME_Remix.mp3
-/Assets/Bar/Audio/What_To_Do_AndME_Remix.mp3.meta
+/Assets/Resources/Musique/*
+!/Assets/Resources/Musique/.gitkeep
 /Assets/Bar/TV/Video/*
