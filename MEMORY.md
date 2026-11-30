@@ -6,7 +6,7 @@ Notes pour le prochain agent / développeur. À lire avant de toucher au projet.
 Jeu VR Unity : un **bar** où l'on casse des objets (bouteilles, puffs) à la **batte**, avec des **mains réalistes** à la place des manettes.
 - **Unity 6000.6.10f1**, URP 17.6, XR Interaction Toolkit 3.6.1, XR Hands 1.9, OpenXR (Meta Quest + Android XR).
 - Cible : **Meta Quest** → tout doit rester léger (peu de particules, pas d'ombres sur les débris, shaders simples).
-- Scène principale : **`Assets/Scenes/Bar.unity`**. `Menu.unity` = scène de l'utilisateur ; `SampleScene` / `BasicScene` = template, non utilisées.
+- Scène principale : **`Assets/Scenes/Bar.unity`**. **`Menu.unity`** = menu principal, 1re scène du build (PLAY GAME -> Trailer -> Bar) ; `SampleScene` / `BasicScene` = template, non utilisées.
 - Deux développeurs : Tom (Windows) et un collègue (Mac).
 - **Trailer** (intro, branche `trailer`) : `Scenes/Trailer.unity` charge la vraie scène Bar au lancement, sans copie.
   Il retrouve par leur nom `Télés`, `Écran`, `Tabouret`, le XR Origin, et pour les clients du bar `Fauteuil`, `Canapé`,
@@ -140,6 +140,7 @@ Tools/Blender/fragile_unity_export.py   addon Blender « Fragile - Export vers U
 | Poser les verres | génère 5 verres (pinte, whisky, vin, cocktail, shooter : solides de révolution, `GlassesBuilder`), vides ou servis (liquide Fragile/Liquide + LiquidFill), cassables et attrapables, préfabs dans `Assets/Bar/Models/Verres`. Les pose (objet « Verres ») : devant chaque tabouret du comptoir, rangée de shooters, pintes et verres propres retournés derrière le bar, verres servis sur les tables, la table basse, le tonneau et le guéridon. Chaque place est vérifiée (surface plane sous tout le pied, rien qui chevauche) et décalée si besoin. Disposition dans `GlassesBuilder.Layout` |
 | Installer les fléchettes | 3 fléchettes (`Scripts/Darts`) à disposition sur un support sur pied, près d'une ligne de lancer peinte au sol à 2,37 m de la cible (distance officielle, décalée si un meuble gêne). Pas de mode de jeu (choix de Tom) : on les lance si on veut. Elles volent pointe en avant et se plantent dans la cible (`DartBoard`) tenues par un FixedJoint (pas cinématiques : XRI les rendrait figées au lâcher) ; on les retire à la main et on les relance. Une fléchette n'abîme pas le décor (`Breakable`). À relancer après « Meubler le Bar » |
 | Rendre le marbre marquable | génère la texture d'impacts (`Assets/Bar/FX/Impacts`) et pose `ImpactMarks` sur le comptoir |
+| Construire le menu | reconstruit `Scenes/Menu.unity` d'après la maquette Figma « FRAGILE » (écran 1280×720) : panneau UI en world space (2,4 m, à 2,3 m du joueur) cliquable au rayon des manettes/mains et à la souris (XRUIInputModule + TrackedDeviceGraphicRaycaster), fond `Menu/Images/Ambiance_Bar`, bandeaux FRAGILE, PLAY GAME (charge Trailer), CRÉDITS (fenêtre, photos de l'équipe), QUIT (ferme le jeu). Police Poppins (OFL, `Menu/Fonts`), formes arrondies générées dans `Menu/Sprites`. Met Menu en tête du build. Script : `Scripts/UI/MainMenu.cs` |
 | Animer la platine vinyle | branche bouton marche/arrêt, molette de volume, disque, bras, égaliseur et son sur la platine de la scène |
 
 ## Pipeline Blender → Unity
