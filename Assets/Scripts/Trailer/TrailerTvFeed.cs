@@ -26,6 +26,7 @@ namespace Fragile.Trailer
 
         readonly List<Renderer> m_Screens = new List<Renderer>();
         readonly HashSet<Renderer> m_Kept = new HashSet<Renderer>();   // télés cassées qui gardent l'image
+        readonly HashSet<Renderer> m_Gone = new HashSet<Renderer>();   // télés tombées : éteintes définitivement
         const string DeadName = "Écran mort";                           // dalle éteinte posée par TvBreakable
         VideoPlayer m_Player;
         AudioSource m_Audio;
@@ -148,6 +149,18 @@ namespace Fragile.Trailer
             foreach (var r in m_Screens)
             {
                 if (r == null || !r.gameObject.activeInHierarchy) continue;
+                if (m_Kept.Contains(r) && Fallen(r))
+                {
+                    // Fissurée pendant l'intro, puis décrochée par le joueur : cette fois elle s'éteint pour de bon.
+                    m_Kept.Remove(r);
+                    m_Gone.Add(r);
+                    r.enabled = false;
+                    var slab = r.GetComponentInParent<Fragile.TV.TvBreakable>();
+                    var off = slab != null ? slab.transform.Find(DeadName) : null;
+                    if (off != null) off.gameObject.SetActive(true);
+                    continue;
+                }
+                if (m_Gone.Contains(r)) continue;
                 if (!r.enabled)
                 {
                     // Éteint : simple saute d'image après un choc, ou écran mort (TvBreakable a posé sa dalle noire) ?
@@ -164,6 +177,13 @@ namespace Fragile.Trailer
             }
             if (m_Audio != null) m_Audio.volume = Volume * Duck * m_Fade * alive / Mathf.Max(1, m_Screens.Count);
             if (alive == 0 && m_Player != null && m_Player.isPlaying) m_Player.Stop();   // plus aucune télé
+        }
+
+        /// <summary>La télé s'est décrochée (TvBreakable rend alors son Rigidbody dynamique).</summary>
+        static bool Fallen(Renderer screen)
+        {
+            var body = screen.GetComponentInParent<Rigidbody>();
+            return body != null && !body.isKinematic;
         }
 
         void OnDestroy()

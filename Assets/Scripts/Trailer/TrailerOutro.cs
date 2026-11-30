@@ -15,13 +15,14 @@ namespace Fragile.Trailer
     /// <summary>
     /// Fin du jeu (outro). Créé par <see cref="TrailerDirector"/> quand le Bar est rendu au joueur ; il survit au
     /// déchargement de la scène Trailer et ne touche pas à Bar.unity.
-    /// Après <see cref="Delay"/> secondes de jeu, le joueur ne contrôle PLUS RIEN : ni déplacements, ni mains, ni tête.
-    /// C'est une cinématique : la caméra est pilotée d'ici (position et orientation imposées, comme l'ouverture du
-    /// Trailer). Les bras retombent, le téléphone vibre dans la poche, le regard descend vers la main droite qui le sort
-    /// et le lève face caméra ; l'écran joue son animation (<see cref="Video"/> ou <see cref="Screen"/>) pendant
-    /// <see cref="WatchDuration"/> secondes, puis fondu au noir et le jeu se termine.
+    /// Après <see cref="Delay"/> secondes de jeu, le joueur ne contrôle plus ni ses déplacements ni ses mains ; sa TÊTE
+    /// reste libre à tout moment (aucune vue imposée : c'est inconfortable et déroutant en VR). Les bras retombent, le
+    /// téléphone vibre dans la poche, la main droite le sort et le lève devant le regard : le « corps » suit la tête, donc
+    /// le téléphone reste devant le joueur où qu'il regarde. L'écran joue son animation (<see cref="Video"/> ou
+    /// <see cref="Screen"/>) pendant <see cref="WatchDuration"/> secondes, puis fondu au noir et le jeu se termine.
     ///
-    /// Repère « corps » : x = droite, y = haut, z = devant, origine = les yeux du joueur au début de l'outro (fixe).
+    /// Repère « corps » : x = droite, y = haut, z = devant, origine = les yeux du joueur ; il suit sa tête (position tout
+    /// de suite, cap en douceur).
     /// </summary>
     [DefaultExecutionOrder(-300)]   // comme TrailerGhost : avant XRI
     public class TrailerOutro : MonoBehaviour
@@ -66,8 +67,9 @@ namespace Fragile.Trailer
         static readonly Vector3 LeftDown = new Vector3(-0.24f, -0.72f, 0.05f);       // main gauche le long du corps
         static readonly Quaternion DownRot = Quaternion.Euler(70f, 0f, 0f);          // main qui pend, doigts vers le sol
         // Téléphone levé : centre de l'écran, face à la caméra (légèrement sous le regard, écran tourné vers les yeux).
-        static readonly Vector3 PhoneAt = new Vector3(0f, -0.04f, 0.34f);
-        static readonly Quaternion PhoneRot = Quaternion.Euler(6.7f, 0f, 0f);
+        // À bout de bras (52 cm) : plus près, les yeux n'arrivent pas à faire le point dans le casque (image floue).
+        static readonly Vector3 PhoneAt = new Vector3(0f, -0.06f, 0.52f);
+        static readonly Quaternion PhoneRot = Quaternion.Euler(6.6f, 0f, 0f);
         // Main droite derrière le téléphone : paume vers le visage, main À L'HORIZONTALE (doigts vers la gauche, poignet à
         // droite, le long du téléphone en paysage). Elle est ouverte À PLAT (même la courbure de repos des doigts
         // traversait l'écran).
@@ -75,9 +77,6 @@ namespace Fragile.Trailer
         // Du centre de la paume au centre du téléphone (repère corps, téléphone levé) : posé sur la paume et les doigts
         // (décalé vers les doigts), juste devant la peau (vu de face, le petit jeu ne se voit pas).
         static readonly Vector3 PhoneFromPalm = new Vector3(-0.035f, 0f, -0.024f);
-        // Caméra (repère corps) : regard vers la poche, puis sur le téléphone, puis elle s'en approche.
-        static readonly Quaternion LookPocket = Quaternion.Euler(40f, 24f, 0f);
-        static readonly Vector3 PushIn = new Vector3(0f, -0.012f, 0.10f);
 
         static readonly int FadeId = Shader.PropertyToID("_Fade"), VignetteId = Shader.PropertyToID("_Vignette");
 
@@ -85,9 +84,6 @@ namespace Fragile.Trailer
         Arm m_L, m_R;
         Vector3 m_BodyPos;
         Quaternion m_BodyRot = Quaternion.identity;
-        // Vue imposée (repère corps).
-        Vector3 m_CamPos;
-        Quaternion m_CamRot = Quaternion.identity;
         Material m_BodyMat, m_ScreenMat, m_Overlay;
         Shader m_ScreenShader, m_OverlayShader;
         GameObject m_OverlayGo;
@@ -109,12 +105,13 @@ namespace Fragile.Trailer
             return o;
         }
 
-        void OnEnable() => Application.onBeforeRender += ApplyView;
-        void OnDisable() => Application.onBeforeRender -= ApplyView;
+        void OnEnable() => Application.onBeforeRender += BeforeRender;
+        void OnDisable() => Application.onBeforeRender -= BeforeRender;
+        void BeforeRender() => Drive(0f);
 
         void Update()
         {
-            if (Running) { ApplyView(); return; }
+            if (Running) { Drive(Time.deltaTime); return; }
             m_Timer += Time.deltaTime;
             bool now = m_Timer >= Delay;
 #if UNITY_EDITOR
@@ -169,13 +166,8 @@ namespace Fragile.Trailer
                 mm.enabled = false;
             }
 
-            // Le corps est figé là où le joueur se trouve, tourné comme lui ; la vue part de son regard actuel.
-            var cam = m_Origin.Camera.transform;
-            m_BodyPos = cam.position;
-            var f = cam.forward; f.y = 0f;
-            m_BodyRot = f.sqrMagnitude > 1e-4f ? Quaternion.LookRotation(f.normalized, Vector3.up) : Quaternion.Euler(0f, cam.eulerAngles.y, 0f);
-            m_CamPos = Vector3.zero;
-            m_CamRot = Quaternion.Inverse(m_BodyRot) * cam.rotation;
+            // Le corps part de là où le joueur se trouve, tourné comme lui.
+            SyncBody(1f);
 
             foreach (var hand in m_Origin.GetComponentsInChildren<ControllerHandPose>(true))
             {
@@ -213,19 +205,25 @@ namespace Fragile.Trailer
 
         // ------------------------------------------------------------------ pilotage
 
+        /// <summary>Le corps suit la tête (position tout de suite, cap en douceur) : le téléphone reste devant le regard.</summary>
+        void SyncBody(float k)
+        {
+            var cam = m_Origin.Camera.transform;
+            m_BodyPos = cam.position;
+            var f = cam.forward; f.y = 0f;
+            if (f.sqrMagnitude < 1e-4f || k <= 0f) return;
+            m_BodyRot = Quaternion.Slerp(m_BodyRot, Quaternion.LookRotation(f.normalized, Vector3.up), k);
+        }
+
         /// <summary>
-        /// Impose la vue et replace les mains. Appelé dans l'image et juste avant le rendu (le casque rafraîchit la pose
-        /// de la tête à ce moment-là) : les mouvements de tête du joueur ne changent rien.
+        /// Replace les mains par rapport à la tête. Appelé dans l'image et juste avant le rendu (le casque rafraîchit la
+        /// pose de la tête à ce moment-là) pour que le téléphone ne tremble pas. La vue, elle, n'est jamais touchée.
         /// </summary>
-        void ApplyView()
+        void Drive(float dt)
         {
             if (!Running) return;
             if (m_Origin == null || m_Origin.Camera == null) { Destroy(gameObject); return; }   // le Bar a été déchargé
-            var origin = m_Origin.transform;
-            var cam = m_Origin.Camera.transform;
-            var local = Quaternion.Inverse(origin.rotation) * cam.rotation;
-            origin.rotation = m_BodyRot * m_CamRot * Quaternion.Inverse(local);
-            origin.position += m_BodyPos + m_BodyRot * m_CamPos - cam.position;
+            SyncBody(dt > 0f ? 1f - Mathf.Exp(-dt * 4f) : 0f);
             foreach (var a in new[] { m_L, m_R })
                 if (a != null && a.Ctrl != null) a.Ctrl.SetPositionAndRotation(m_BodyPos + m_BodyRot * a.Pos, m_BodyRot * a.Rot);
         }
@@ -261,37 +259,21 @@ namespace Fragile.Trailer
             }
         }
 
-        /// <summary>Mouvement de caméra (repère corps).</summary>
-        IEnumerator Look(Vector3 pos, Quaternion rot, float dur)
-        {
-            var p0 = m_CamPos; var r0 = m_CamRot;
-            for (float t = 0f; t < 1f;)
-            {
-                t = Mathf.Min(1f, t + Time.deltaTime / Mathf.Max(dur, 1e-3f));
-                float e = Smooth(t);
-                m_CamPos = Vector3.Lerp(p0, pos, e);
-                m_CamRot = Quaternion.Slerp(r0, rot, e);
-                yield return null;
-            }
-        }
-
         static IEnumerator Wait(float s) { for (float t = 0f; t < s; t += Time.deltaTime) yield return null; }
 
         // ------------------------------------------------------------------ la scène
 
         IEnumerator Play()
         {
-            // Les bras retombent, le regard se remet droit : le joueur sent qu'il n'a plus la main.
+            // Les bras retombent : le joueur sent qu'il n'a plus la main.
             Fingers(m_L, 0.15f, 0.25f); Fingers(m_R, 0.15f, 0.25f);
-            StartCoroutine(Look(Vector3.zero, Quaternion.identity, 0.9f));
             StartCoroutine(Move(m_L, LeftDown, DownRot, 0.9f));
             yield return Move(m_R, new Vector3(-LeftDown.x, LeftDown.y, LeftDown.z), DownRot, 0.9f);
 
-            // Le téléphone vibre dans la poche (deux fois) ; à la deuxième, le regard descend vers la poche.
+            // Le téléphone vibre dans la poche (deux fois).
             TrailerDirector.Haptic(false, 0.6f, 0.35f);
             yield return Wait(0.7f);
             TrailerDirector.Haptic(false, 0.6f, 0.35f);
-            StartCoroutine(Look(Vector3.zero, LookPocket, 0.7f));
             yield return Wait(0.45f);
 
             // La main droite va le chercher...
@@ -302,19 +284,17 @@ namespace Fragile.Trailer
             var raised = PhoneAt - PhoneFromPalm - HoldRot * m_R.PalmInCtrl;
             BuildPhone(raised);
 
-            // ... et le lève face caméra ; le regard remonte avec lui.
-            StartCoroutine(Look(Vector3.zero, PhoneRot, 1.0f));
+            // ... et le lève devant le regard.
             yield return Move(m_R, raised, HoldRot, 1.0f);
             PhoneRaised?.Invoke();
 
-            // L'animation de l'écran : la caméra s'approche doucement du téléphone.
+            // L'animation de l'écran : le téléphone reste à bout de bras (le rapprocher le rendait flou).
             float watch = Mathf.Max(1f, WatchDuration);
             if (m_Player != null)
             {
                 m_Player.Play();
                 if (Video != null) watch = Mathf.Max(watch, (float)Video.length);
             }
-            StartCoroutine(Look(PushIn, PhoneRot, watch));
             yield return Wait(watch);
 
             // Noir final : le jeu est fini.

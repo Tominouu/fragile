@@ -1,8 +1,8 @@
 # Trailer (intro du jeu)
 
-**Ouverture** : plan serré pile en face de la télé (7,5 s, on regarde le match), puis la caméra recule vite (2,5 s)
-jusqu'aux yeux du joueur. Pendant ce plan la vue
-est imposée (position et orientation) ; une fois arrivé à sa place, le joueur peut tourner la tête.
+**Ouverture** : plan serré sur la télé vu depuis le tabouret, en contre-plongée (7,5 s, on regarde le match), puis la
+caméra recule vite (2,5 s) le long du regard jusqu'aux yeux du joueur. Pendant ce plan la vue
+est conduite (travelling), mais **jamais orientée** : le joueur peut tourner la tête à tout moment.
 
 Le joueur est assis au comptoir du bar et regarde la fin d'un match à la télé, les mains posées sur le comptoir.
 Son équipe (FRA) touche le poteau, l'adversaire marque (1-2), coup de sifflet final… et **le personnage pète un câble**.
@@ -10,8 +10,8 @@ Le joueur ne contrôle plus que **sa tête** : ses mains (celles du personnage) 
 1. Les poings se serrent et tremblent, puis tapent sur le comptoir (les verres sautent).
 2. Il attrape ce qui traîne devant lui (verre, bouteille) et le jette dans la télé (deux fois si possible) : l'écran explose et le son du match se coupe.
 3. Il se lève et balaie le comptoir d'un revers de la main gauche.
-   Les télés restent **accrochées** pendant l'intro (fissurées, jamais décrochées) ; celles que la crise a touchées
-   le restent pendant le jeu.
+   Les télés restent **accrochées** pendant l'intro (fissurées, jamais décrochées) ; en jeu, toutes redeviennent
+   cassables jusqu'au bout.
 4. **À mains nues uniquement** (aucune arme pendant l'intro : armes à feu et batte sont cachées) : il saisit une
    bouteille et la fracasse sur le marbre, enchaîne les coups de poing dans ce qui reste debout, puis abat ses deux
    poings joints sur le comptoir… **coupure au noir** à l'impact.
@@ -36,8 +36,9 @@ oreilles du joueur, télé baissée), le cœur s'arrête, et il ne reste qu'un c
 ## La chaîne de télé (`TrailerTvFeed`)
 Si `Assets/Trailer/Resources/TrailerVideo/intro.mp4` existe (ou si une vidéo est glissée dans « Tv Clip »), elle est
 diffusée **avec son son** sur toutes les télés, de la première image de l'intro jusqu'à l'outro, et remplace le faux
-match et la vidéo d'ambiance du bar. La télé cassée **pendant l'intro** garde son image sous les fissures (et son son) ;
-une télé cassée ensuite par le joueur s'éteint, et le son baisse à chaque télé perdue.
+match et la vidéo d'ambiance du bar. La télé cassée **pendant l'intro** garde son image sous les fissures (et son son)
+jusqu'à ce que le joueur la décroche : elle s'éteint alors. Une télé cassée par le joueur s'éteint, et le son baisse à
+chaque télé perdue.
 - **L'intro dure exactement « Intro Length » (25 s)** : le joueur prend la main à la 25e seconde de la vidéo. Les
   poings se serrent au but (« Video Goal At », 10,7 s), la crise démarre à « Video Rage At » (11,4 s) et le coup final
   est calé sur l'heure : la crise saute des gestes si elle est en retard, martèle le comptoir si elle est en avance.
@@ -48,13 +49,13 @@ une télé cassée ensuite par le joueur s'éteint, et le son baisse à chaque t
 
 ## L'outro (`TrailerOutro`)
 Deux minutes après que le Bar a été rendu au joueur (réglage « Gameplay Duration » du `TrailerDirector`, 0 = pas d'outro),
-**le joueur ne contrôle plus rien** : ni déplacements, ni mains, ni **tête**. C'est une cinématique, la caméra est
-pilotée par l'outro (vue imposée, comme l'ouverture du Trailer) :
-1. ce qu'il tenait tombe, les bras retombent, le regard se remet droit ;
-2. le téléphone vibre deux fois dans la poche, le regard descend vers la main droite qui va le chercher ;
-3. la main le lève **face caméra**, le regard remonte avec lui ;
+le joueur ne contrôle plus ses déplacements ni ses mains ; **sa tête reste libre** (aucune vue imposée, nulle part
+dans le Trailer) :
+1. ce qu'il tenait tombe, les bras retombent ;
+2. le téléphone vibre deux fois dans la poche, la main droite va le chercher ;
+3. la main le lève **devant le regard** : le corps suit la tête, le téléphone reste devant le joueur où qu'il regarde ;
 4. l'écran joue son animation pendant « Phone Duration » (8 s par défaut ; une vidéo plus longue est jouée en entier),
-   la caméra s'approchant doucement ;
+   tenu à bout de bras (52 cm : plus près, il est flou dans le casque) ;
 5. fondu au noir, **fin du jeu** (l'application se ferme ; décocher « Quit At End » pour rester sur le noir).
 
 - Le téléphone est généré par le code (coque à coins arrondis + écran 16:9), tenu **en paysage**. Il joue

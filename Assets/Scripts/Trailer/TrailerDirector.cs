@@ -18,7 +18,7 @@ namespace Fragile.Trailer
     /// retrouvés par leurs noms à chaque lancement (<see cref="TrailerAnchors"/>).
     ///
     /// Déroulé : noir -> plan serré sur une télé (fin de match 1-1), la caméra recule jusqu'aux yeux du joueur assis au
-    /// comptoir, mains posées devant lui ; à partir de là il peut tourner la tête
+    /// comptoir, mains posées devant lui (la tête du joueur reste libre tout du long)
     /// -> occasion sur le poteau -> but adverse -> sifflet final -> le personnage pète un câble (<see cref="TrailerGhost"/> :
     /// le joueur ne contrôle plus que sa tête) : poings sur le comptoir, verres jetés dans la télé, il se lève, balaie le
     /// comptoir et casse tout à mains nues -> coupure au noir sur le dernier coup -> le Bar est rendu au joueur dans
@@ -68,12 +68,10 @@ namespace Fragile.Trailer
         [SerializeField] bool m_Opening = true;
         [Tooltip("Distance du plan serré = largeur de l'écran × cette valeur (plus petit = plus serré).")]
         [SerializeField, Range(0.3f, 2f)] float m_CloseUp = 0.75f;
-        [Tooltip("Durée du plan serré, bien en face de l'écran, avant le recul (s). On regarde le match.")]
+        [Tooltip("Durée du plan serré avant le recul (s) : on regarde le match de près, vu d'en bas comme depuis le tabouret.")]
         [SerializeField] float m_CloseHold = 7.5f;
         [Tooltip("Durée du recul de la caméra jusqu'à la place du joueur (s).")]
         [SerializeField] float m_PullBack = 2.5f;
-        [Tooltip("Durée du passage en douceur à la vue libre : la tête du joueur reprend la main (s).")]
-        [SerializeField] float m_Release = 0.7f;
 
         [Header("Déroulé (secondes depuis la fin du noir)")]
         [SerializeField] float m_FadeIn = 2.5f;
@@ -136,9 +134,8 @@ namespace Fragile.Trailer
         float m_CrowdLevel = 1f, m_Rage;
 
         // Ouverture : vue imposée (position ET orientation) tant que la caméra recule.
-        bool m_Locked, m_Releasing;
+        bool m_Locked;
         Vector3 m_LockPos, m_ClosePos;
-        Quaternion m_LockRot = Quaternion.identity;
 
         const float MaxRage = 45f;   // la crise dure environ 15 s
 
@@ -192,16 +189,19 @@ namespace Fragile.Trailer
             // 3) Dans le noir : installation sur le tabouret (le casque peut mettre un moment à donner sa position),
             //    puis le personnage prend la main sur les bras.
             // Avec l'ouverture, la vue est déjà calée en plan serré sur l'écran (dans l'axe du regard depuis le tabouret).
-            // Plan serré : pile en face de l'écran, à sa hauteur, dans l'axe de sa normale (ni biais ni contre-plongée).
-            // La caméra rejoint ensuite la place du joueur sans quitter le centre de l'écran des yeux.
-            var normal = m_Anchors.Screen != null ? TrailerAnchors.ScreenNormal(m_Anchors, m_Anchors.Screen).normalized : (m_Anchors.Eye - m_Anchors.LookAt).normalized;
-            m_ClosePos = m_Anchors.LookAt + normal * Mathf.Min(CloseDistance(), Vector3.Distance(m_Anchors.Eye, m_Anchors.LookAt));
-            var viewRot = Quaternion.LookRotation(-normal, Vector3.up);
+            // Plan serré : le point de vue de la personne assise au comptoir, simplement avancé vers l'écran le long de
+            // son regard (donc en contre-plongée, comme depuis le tabouret). Pas de vue « en face » à hauteur d'écran : on
+            // aurait l'impression de flotter dans les airs. La caméra recule ensuite sur cette même ligne jusqu'au tabouret.
+            var toEye = m_Anchors.Eye - m_Anchors.LookAt;
+            var normal = toEye.normalized;
+            m_ClosePos = m_Anchors.LookAt + normal * Mathf.Min(CloseDistance(), toEye.magnitude);
+            // La tête du joueur reste TOUJOURS libre : seule la position de la caméra est conduite. Dans le noir, il est
+            // simplement tourné face à l'écran (une fois l'image revenue, plus aucune rotation n'est imposée).
             // La vidéo doit être prête avant la première image (au plus 4 s d'attente de plus dans le noir).
             float black = 1.2f, patience = 4f;
             while (black > 0f || (m_Feed != null && !m_Feed.Prepared && patience > 0f))
             {
-                if (m_Opening) LockView(m_ClosePos, viewRot); else Place();
+                if (m_Opening) { LockView(m_ClosePos); Face(-normal); } else Place();
                 black -= Time.deltaTime; if (black <= 0f) patience -= Time.deltaTime;
                 yield return null;
             }
@@ -241,9 +241,9 @@ namespace Fragile.Trailer
                 {
                     float k = Mathf.SmoothStep(0f, 1f, (t - m_CloseHold) / Mathf.Max(m_PullBack, 0.01f));
                     var pos = Vector3.Lerp(m_ClosePos, m_Anchors.Eye, k);
-                    LockView(pos, k <= 0f ? viewRot : Quaternion.LookRotation((m_Anchors.LookAt - pos).normalized, Vector3.up));
+                    LockView(pos);
                 }
-                else if (!released) { released = true; StartCoroutine(ReleaseView()); }
+                else if (!released) { released = true; m_Locked = false; }   // arrivé à sa place : KeepPlaced prend le relais
                 SetOverlay(1f - Mathf.SmoothStep(0f, 1f, t / m_FadeIn), 0f);
                 if (!chance && t >= m_ChanceAt) { chance = true; if (m_Match != null) m_Match.Chance(); StartCoroutine(CrowdSwell(1.9f, 0.6f, 3f)); }
                 if (!goal && t >= goalAt)
@@ -514,11 +514,9 @@ namespace Fragile.Trailer
             if (m_TvVideo != null && !m_TvVideo.isPlaying) m_TvVideo.Play();
             foreach (var go in m_HiddenWeapons) if (go != null) go.SetActive(true);
             m_HiddenWeapons.Clear();
-            // Télés intactes : elles pourront tomber sous les coups du joueur. Celles que la crise a touchées restent
-            // accrochées pour de bon (elles gardent leur image sous les fissures).
-            var damage = typeof(Fragile.TV.TvBreakable).GetField("m_Damage", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-            foreach (var (tv, mount) in m_PinnedTvs)
-                if (tv != null && damage != null && (float)damage.GetValue(tv) <= 0f) MountHealth.SetValue(tv, mount);
+            // En jeu, toutes les télés redeviennent cassables jusqu'au bout : elles peuvent se décrocher sous les coups du
+            // joueur, y compris celle que la crise a fissurée (elle s'éteint alors pour de bon, voir TrailerTvFeed).
+            foreach (var (tv, mount) in m_PinnedTvs) if (tv != null) MountHealth.SetValue(tv, mount);
             m_PinnedTvs.Clear();
             foreach (var b in m_Locomotion) if (b != null) b.enabled = true;
             m_Locomotion.Clear();
@@ -622,7 +620,7 @@ namespace Fragile.Trailer
         /// </summary>
         void KeepPlaced()
         {
-            if (m_Locked || m_Releasing) return;
+            if (m_Locked) return;
             var cam = m_Origin != null ? m_Origin.Camera : null;
             if (cam != null && Vector3.Distance(cam.transform.position, m_Anchors.Eye) > 0.45f)
                 m_Origin.MoveCameraToWorldLocation(m_Anchors.Eye);
@@ -638,10 +636,13 @@ namespace Fragile.Trailer
             return Mathf.Max(0.35f, width * m_CloseUp);
         }
 
-        /// <summary>Impose la vue (plan de cinéma) : la tête du joueur ne change rien tant que c'est verrouillé.</summary>
-        void LockView(Vector3 pos, Quaternion rot)
+        /// <summary>
+        /// Travelling de l'ouverture : la caméra est CONDUITE (position) mais jamais orientée, le joueur peut tourner la
+        /// tête à tout moment. Ses déplacements réels sont compensés tant que le travelling dure.
+        /// </summary>
+        void LockView(Vector3 pos)
         {
-            m_Locked = true; m_LockPos = pos; m_LockRot = rot;
+            m_Locked = true; m_LockPos = pos;
             ApplyLock();
         }
 
@@ -649,44 +650,18 @@ namespace Fragile.Trailer
         void ApplyLock()
         {
             if (!m_Locked || m_Origin == null || m_Origin.Camera == null) return;
-            var origin = m_Origin.transform;
-            var cam = m_Origin.Camera.transform;
-            var local = Quaternion.Inverse(origin.rotation) * cam.rotation;
-            origin.rotation = m_LockRot * Quaternion.Inverse(local);
-            origin.position += m_LockPos - cam.position;
+            m_Origin.transform.position += m_LockPos - m_Origin.Camera.transform.position;
             if (m_Ghost != null) m_Ghost.Refresh();   // les mains restent posées sur le comptoir
         }
 
-        /// <summary>
-        /// Fin du recul : le monde se remet d'aplomb en douceur et la tête du joueur reprend la main, les yeux à la place
-        /// du personnage, tourné vers la télé.
-        /// </summary>
-        IEnumerator ReleaseView()
+        /// <summary>Dans le noir uniquement : tourne le joueur (à plat) pour qu'en regardant devant lui il soit face à l'écran.</summary>
+        void Face(Vector3 direction)
         {
-            m_Locked = false;
-            m_Releasing = true;
-            var origin = m_Origin.transform;
-            var from = origin.rotation;
-            // Cap du joueur dans son espace réel -> rotation d'aplomb qui le laisse face à l'écran.
-            var local = Quaternion.Inverse(from) * m_Origin.Camera.transform.rotation;
-            var head = Flat(local * Vector3.forward);
-            var want = Flat(m_Anchors.LookAt - m_Anchors.Eye);
-            var target = head.sqrMagnitude > 0.5f && want.sqrMagnitude > 0.5f
-                ? Quaternion.AngleAxis(Vector3.SignedAngle(head, want, Vector3.up), Vector3.up)
-                : Quaternion.Euler(0f, from.eulerAngles.y, 0f);
-            for (float u = 0f; u < 1f && m_Origin != null && m_Running; u += Time.deltaTime / Mathf.Max(m_Release, 0.01f))
-            {
-                origin.rotation = Quaternion.Slerp(from, target, Mathf.SmoothStep(0f, 1f, u));
-                m_Origin.MoveCameraToWorldLocation(m_Anchors.Eye);
-                if (m_Ghost != null) m_Ghost.Refresh();
-                yield return null;
-            }
-            if (m_Origin != null && m_Running)
-            {
-                origin.rotation = target;
-                m_Origin.MoveCameraToWorldLocation(m_Anchors.Eye);
-            }
-            m_Releasing = false;
+            var cam = m_Origin.Camera != null ? m_Origin.Camera.transform : null;
+            if (cam == null) return;
+            var fwd = Flat(cam.forward); var want = Flat(direction);
+            if (fwd.sqrMagnitude > 1e-4f && want.sqrMagnitude > 1e-4f)
+                m_Origin.RotateAroundCameraUsingOriginUp(Vector3.SignedAngle(fwd, want, Vector3.up));
         }
 
         // ------------------------------------------------------------------ création
