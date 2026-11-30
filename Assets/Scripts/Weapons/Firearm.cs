@@ -197,6 +197,9 @@ namespace Fragile.Weapons
         bool Ready => m_Chamber == Chamber.Live && m_Open < 0.05f && !m_Blowback && (m_Kind != Kind.Rifle || m_Lift < 0.05f);
 
         /// <summary>Tire (si une cartouche est chambrée et le mécanisme fermé), sinon « clic ».</summary>
+        /// <summary>Un vrai coup de feu vient de partir (missions).</summary>
+        public static event System.Action<Firearm> Fired;
+
         public void Fire()
         {
             if (Time.time < m_NextShot || m_Muzzle == null) return;
@@ -207,6 +210,7 @@ namespace Fragile.Weapons
             }
             m_NextShot = Time.time + m_Cooldown;
             m_Chamber = Chamber.Spent;
+            Fired?.Invoke(this);
 
             var origin = m_Muzzle.position;
             var forward = m_Muzzle.forward;

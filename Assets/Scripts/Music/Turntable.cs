@@ -80,6 +80,9 @@ namespace Fragile.Music
             }
         }
 
+        /// <summary>Un disque joue en ce moment.</summary>
+        public static bool musicPlaying => Time.time - s_LastMusic < 0.15f;
+
         static void MusicPlaying()
         {
             float now = Time.time;

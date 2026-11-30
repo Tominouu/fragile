@@ -64,6 +64,9 @@ namespace Fragile.Breakables
         [SerializeField] float m_Burst = 1f;
 
         bool m_Broken;
+
+        /// <summary>Un objet vient de casser (missions).</summary>
+        public static event System.Action<Breakable> Broken;
         float m_Damage, m_LastHit = -10f;
         readonly System.Collections.Generic.List<GameObject> m_Marks = new System.Collections.Generic.List<GameObject>();
         ParticleSystem m_Sparks;
@@ -346,6 +349,7 @@ namespace Fragile.Breakables
         {
             if (m_Broken) return;
             m_Broken = true;
+            Broken?.Invoke(this);
             energy = Mathf.Clamp01(energy);
 
             var inherited = GetComponent<Rigidbody>().linearVelocity;

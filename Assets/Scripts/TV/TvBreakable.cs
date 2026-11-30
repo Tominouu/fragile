@@ -157,9 +157,13 @@ namespace Fragile.TV
             m_Screen.enabled = !m_Dead;
         }
 
+        /// <summary>Un écran vient d'être détruit (missions).</summary>
+        public static event System.Action<TvBreakable> Died;
+
         void Die(Vector2 p, Vector3 onScreen, float energy)
         {
             m_Dead = true;
+            Died?.Invoke(this);
             if (m_Flicker != null) StopCoroutine(m_Flicker);
             m_Screen.enabled = false;
             if (m_Video != null) m_Video.ScreenBroken();

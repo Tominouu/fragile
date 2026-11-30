@@ -313,10 +313,11 @@ namespace Fragile.EditorTools
             }
         }
 
-        /// <summary>Police TextMeshPro (SDF) créée depuis le .ttf Poppins (licence OFL, Assets/Menu/Fonts/OFL.txt).</summary>
+        /// <summary>Police TextMeshPro (SDF) créée depuis le .ttf Poppins (licence OFL, Assets/Menu/Fonts/OFL.txt).
+        /// Rangée dans Resources : le panneau des missions la charge en jeu.</summary>
         static TMP_FontAsset FontAsset(string name)
         {
-            string path = $"{Folder}/Fonts/{name} SDF.asset";
+            string path = $"{Folder}/Resources/{name} SDF.asset";
             var fa = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(path);
             if (fa != null) return fa;
             var font = AssetDatabase.LoadAssetAtPath<Font>($"{Folder}/Fonts/{name}.ttf");
@@ -338,7 +339,7 @@ namespace Fragile.EditorTools
         /// </summary>
         static Sprite Rounded(string name, float radius, float stroke, Color fill, Color strokeColor)
         {
-            string path = $"{Folder}/Sprites/{name}.png";
+            string path = $"{Folder}/Resources/Sprites/{name}.png";
             var existing = AssetDatabase.LoadAssetAtPath<Sprite>(path);
             if (existing != null) return existing;
 
@@ -370,7 +371,7 @@ namespace Fragile.EditorTools
         /// <summary>Ombre portée floue (gaussienne) d'un rectangle, découpable en 9.</summary>
         static Sprite ShadowSprite(float sigma, float opacity)
         {
-            string path = $"{Folder}/Sprites/Ombre_Bandeau.png";
+            string path = $"{Folder}/Resources/Sprites/Ombre_Bandeau.png";
             var existing = AssetDatabase.LoadAssetAtPath<Sprite>(path);
             if (existing != null) return existing;
             int m = Mathf.CeilToInt(3f * sigma * S), size = m * 2 + 2;
