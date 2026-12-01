@@ -212,6 +212,48 @@ namespace Fragile.TV
             m_Body.angularVelocity = transform.right * Random.Range(1f, 2.2f) + transform.forward * Random.Range(-1f, 1f);
             m_Sparks.Emit(40);
             Thud(point, 0.6f);
+            MakeGrabbable();
+        }
+
+        /// <summary>
+        /// Tombée, la télé se ramasse et se relance : la main la saisit par le bord du boîtier le plus proche (haut, bas,
+        /// côtés), doigts refermés sur la tranche, à une ou deux mains. Elle garde son poids (lancer plus court qu'une
+        /// bouteille).
+        /// </summary>
+        void MakeGrabbable()
+        {
+            if (TryGetComponent<UnityEngine.XR.Interaction.Toolkit.Interactables.XRGrabInteractable>(out _)) return;
+            // Boîtier : axe de chaque bord au milieu de l'épaisseur, de coin à coin (les coins donnent la vraie épaisseur).
+            var box = transform.Find("Boîtier");
+            Vector3 c = box != null ? box.localPosition : new Vector3(0f, 0f, -0.028f);
+            Vector3 h = box != null ? box.localScale * 0.5f : new Vector3(m_Size.x, m_Size.y, 0.055f) * 0.5f;
+            float t = h.z;   // demi-épaisseur : l'axe est à cette distance du bord
+            float x = h.x - t, y = h.y - t;
+            Fragile.Grab.GripBars.Bar Edge(string n, Vector3 a, Vector3 b) =>
+                new Fragile.Grab.GripBars.Bar { name = n, from = c + a, to = c + b, radius = 0.05f };
+
+            var grip = gameObject.AddComponent<Fragile.Grab.GripSurface>();
+            var bars = gameObject.AddComponent<Fragile.Grab.GripBars>();
+            bars.handsOnRoot = true;   // « Écran mort » et l'écran restent des enfants directs (TrailerTvFeed les cherche)
+            bars.bars = new[]
+            {
+                Edge("Bord haut", new Vector3(-h.x, y, 0f), new Vector3(h.x, y, 0f)),
+                Edge("Bord bas", new Vector3(-h.x, -y, 0f), new Vector3(h.x, -y, 0f)),
+                Edge("Côté gauche", new Vector3(-x, -h.y, 0f), new Vector3(-x, h.y, 0f)),
+                Edge("Côté droit", new Vector3(x, -h.y, 0f), new Vector3(x, h.y, 0f)),
+            };
+            bars.Choose(transform.position);   // surface valable dès maintenant
+
+            var grab = gameObject.AddComponent<Fragile.Grab.HandGripGrabInteractable>();
+            grab.selectMode = UnityEngine.XR.Interaction.Toolkit.Interactables.InteractableSelectMode.Multiple;
+            grab.useDynamicAttach = true;
+            grab.matchAttachPosition = true; grab.matchAttachRotation = true;
+            grab.movementType = UnityEngine.XR.Interaction.Toolkit.Interactables.XRBaseInteractable.MovementType.VelocityTracking;
+            grab.throwOnDetach = true;
+            grab.velocityScale = 0.8f;          // 9 kg : elle pèse dans la main
+            grab.angularVelocityScale = 0.65f;
+            grab.SetThrow(0.95f, 10f);
+            Fragile.Grab.InteractableHighlight.Ensure(grab);
         }
 
         // ------------------------------------------------------------------ fissures et éclats

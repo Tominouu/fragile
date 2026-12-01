@@ -21,6 +21,11 @@ namespace Fragile.Grab
         }
 
         [SerializeField] Bar[] m_Bars = new Bar[0];
+        [Tooltip("Les mains s'accrochent à l'objet lui-même : sa hiérarchie n'est pas réorganisée (ex. télé, dont les " +
+                 "enfants sont retrouvés par leur nom).")]
+        [SerializeField] bool m_HandsOnRoot;
+
+        public bool handsOnRoot { get => m_HandsOnRoot; set => m_HandsOnRoot = value; }
 
         GripSurface m_Surface;
         int m_Current = -1;

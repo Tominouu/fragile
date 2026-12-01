@@ -34,9 +34,9 @@ namespace Fragile.Grab
         /// </summary>
         void EnsureNeutralVisualsRoot()
         {
-            // Maillage porté par l'objet lui-même (bouteilles) : pas de visuels séparés. XRI garde alors
-            // l'interpolation du Rigidbody, et la main suit l'objet sans à-coup.
-            if (TryGetComponent<Renderer>(out _))
+            // Maillage porté par l'objet lui-même (bouteilles), ou hiérarchie à garder telle quelle (télé) : pas de
+            // visuels séparés. XRI garde alors l'interpolation du Rigidbody, et la main suit l'objet sans à-coup.
+            if (TryGetComponent<Renderer>(out _) || (TryGetComponent<GripBars>(out var bars) && bars.handsOnRoot))
             {
                 predictedVisualsTransform = null;
                 return;
@@ -117,6 +117,9 @@ namespace Fragile.Grab
         [Tooltip("Petit coup de pouce (les lancers en VR paraissent toujours un peu courts sans retour d'effort).")]
         [SerializeField] float m_ThrowBoost = 1.15f;
         [SerializeField] float m_MaxThrowSpeed = 18f;
+
+        /// <summary>Réglage du lancer pour un objet ajouté en jeu (objet lourd : moins de coup de pouce, plus lent).</summary>
+        public void SetThrow(float boost, float maxSpeed) { m_ThrowBoost = boost; m_MaxThrowSpeed = maxSpeed; }
 
         struct Sample { public float time; public Vector3 pos; public Quaternion rot; }
         readonly Dictionary<IXRSelectInteractor, List<Sample>> m_Samples = new Dictionary<IXRSelectInteractor, List<Sample>>();
