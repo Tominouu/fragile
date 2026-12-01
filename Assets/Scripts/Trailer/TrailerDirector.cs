@@ -50,6 +50,11 @@ namespace Fragile.Trailer
         [Tooltip("Seconde de la vidéo où la crise commence.")]
         [SerializeField] float m_VideoRageAt = 11.4f;
         [SerializeField, Range(0f, 1f)] float m_TvVolume = 1f;
+        [Tooltip("Pendant le jeu, les télés repassent en boucle les pubs à partir de cette seconde de la vidéo…")]
+        [SerializeField] float m_TvLoopFrom = 22.5f;
+        [Tooltip("… jusqu'à cette seconde, où commence la séquence de fin (flash info). Elle est lancée pour se terminer " +
+                 "pile au début de l'outro, quelle que soit la durée de jeu. 0 = vidéo lue telle quelle.")]
+        [SerializeField] float m_TvEndingFrom = 178.9f;
 
         [Header("Match")]
         [SerializeField] string m_HomeName = "FRA";
@@ -596,6 +601,9 @@ namespace Fragile.Trailer
                 var outro = TrailerOutro.Schedule(m_GameplayDuration, m_UnlitShader, m_OverlayShader);
                 outro.Screen = m_PhoneScreen; outro.Video = m_PhoneVideo;
                 outro.WatchDuration = m_PhoneDuration; outro.QuitAtEnd = m_QuitAtEnd;
+                // La vidéo des télés est plus courte que la partie : pubs en boucle, flash info juste avant l'outro.
+                if (m_Feed != null && m_TvEndingFrom > m_TvLoopFrom)
+                    m_Feed.ScheduleEnding(m_TvLoopFrom, m_TvEndingFrom, Time.time + m_GameplayDuration);
             }
             // Décharge la scène Trailer (et ce composant) : il ne reste que le Bar.
             if (SceneManager.sceneCount > 1) SceneManager.UnloadSceneAsync(gameObject.scene);

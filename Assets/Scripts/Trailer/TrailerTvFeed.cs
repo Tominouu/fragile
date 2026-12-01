@@ -137,9 +137,41 @@ namespace Fragile.Trailer
             m_Fade = 0f;
         }
 
+        /// <summary>
+        /// Pendant le jeu : la vidéo boucle de <paramref name="loopFrom"/> à <paramref name="endingFrom"/> (les pubs), puis
+        /// saute à <paramref name="endingFrom"/> (la séquence de fin, jusqu'au bout de la vidéo) pour qu'elle se termine
+        /// pile à <paramref name="endAt"/> (Time.time du début de l'outro).
+        /// </summary>
+        public void ScheduleEnding(double loopFrom, double endingFrom, float endAt)
+        {
+            m_LoopFrom = loopFrom; m_EndingFrom = endingFrom; m_EndAt = endAt; m_Ending = false;
+        }
+
+        double m_LoopFrom = -1, m_EndingFrom = -1;
+        float m_EndAt, m_SeekUntil;
+        bool m_Ending;
+
         void Update()
         {
             if (m_Player != null && m_PendingStart >= 0 && m_Player.isPrepared) Play(m_PendingStart);
+            if (m_EndingFrom <= 0 || m_Ending || m_Player == null || !m_Player.isPlaying || m_Player.clip == null) return;
+            // Un saut en arrière prend plusieurs images (décodage) : tant que la position annoncée n'est pas revenue en
+            // arrière, on ne le relance pas (sinon il recommence sans fin et l'image reste figée).
+            if (UnityEngine.Time.unscaledTime < m_SeekUntil && m_Player.time >= m_EndingFrom - 1.0) return;
+            double endingLength = m_Player.clip.length - m_EndingFrom;
+            if (UnityEngine.Time.time >= m_EndAt - endingLength)
+            {
+                m_Ending = true;
+                JumpTo(m_EndingFrom);   // flash info : il finit quand l'outro commence
+            }
+            else if (m_Player.time >= m_EndingFrom - 0.1)
+                JumpTo(m_LoopFrom);     // les pubs recommencent, la fin attend son heure
+        }
+
+        void JumpTo(double time)
+        {
+            m_SeekUntil = UnityEngine.Time.unscaledTime + 5f;   // au-delà, on retente
+            m_Player.time = time;
         }
 
         void LateUpdate()
