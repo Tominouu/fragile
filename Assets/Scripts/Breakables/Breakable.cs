@@ -542,7 +542,14 @@ namespace Fragile.Breakables
 
                 go.AddComponent<Debris>().Init(keep.Contains(i));
             }
+            ShardsSpawned?.Invoke(root);
         }
+
+        /// <summary>Les morceaux de cet objet viennent d'apparaître (racine des éclats) : ex. le feu les noircit.</summary>
+        public event System.Action<Transform> ShardsSpawned;
+
+        public Matter matter => m_Matter;
+        public bool broken => m_Broken;
 
         static float Volume(Mesh m) { var s = m.bounds.size; return Mathf.Max(1e-6f, s.x * s.y * s.z); }
 

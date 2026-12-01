@@ -1,0 +1,108 @@
+{
+  "objectName": "Lance_Flammes",
+  "fbx": "Lance_Flammes.fbx",
+  "collider": false,
+  "place": false,
+  "materials": [
+    {
+      "name": "LF_Acier",
+      "baseColor": "",
+      "normal": "",
+      "roughness": "",
+      "metallicMap": "",
+      "tiling": [
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.36,
+        0.37,
+        0.39,
+        1.0
+      ],
+      "metallic": 0.85,
+      "smoothness": 0.6,
+      "transparent": false
+    },
+    {
+      "name": "LF_Bouteille",
+      "baseColor": "LF_Bouteille_baseColor.jpg",
+      "normal": "LF_Bouteille_normal.jpg",
+      "roughness": "",
+      "metallicMap": "",
+      "tiling": [
+        1.0,
+        1.0
+      ],
+      "color": [
+        1,
+        1,
+        1,
+        1.0
+      ],
+      "metallic": 0.25,
+      "smoothness": 0.35,
+      "transparent": false
+    },
+    {
+      "name": "LF_Chalumeau",
+      "baseColor": "LF_Chalumeau_baseColor.jpg",
+      "normal": "LF_Chalumeau_normal.jpg",
+      "roughness": "",
+      "metallicMap": "",
+      "tiling": [
+        1.0,
+        1.0
+      ],
+      "color": [
+        1,
+        1,
+        1,
+        1.0
+      ],
+      "metallic": 0.85,
+      "smoothness": 0.55,
+      "transparent": false
+    },
+    {
+      "name": "LF_Noyer",
+      "baseColor": "LF_Noyer_baseColor.jpg",
+      "normal": "LF_Noyer_normal.jpg",
+      "roughness": "",
+      "metallicMap": "",
+      "tiling": [
+        1.0,
+        1.0
+      ],
+      "color": [
+        1,
+        1,
+        1,
+        1.0
+      ],
+      "metallic": 0.0,
+      "smoothness": 0.45,
+      "transparent": false
+    },
+    {
+      "name": "LF_Caoutchouc",
+      "baseColor": "",
+      "normal": "",
+      "roughness": "",
+      "metallicMap": "",
+      "tiling": [
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.03,
+        0.03,
+        0.032,
+        1.0
+      ],
+      "metallic": 0.0,
+      "smoothness": 0.3,
+      "transparent": false
+    }
+  ]
+}

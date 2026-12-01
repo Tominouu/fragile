@@ -101,7 +101,7 @@ namespace Fragile.EditorTools
         /// Recentre la barre sur la matière : près de chaque bout, centre des sommets de la barre (coupe perpendiculaire),
         /// puis la limite de mesure est ramenée à son épaisseur réelle (+ marge). La main se referme alors au contact.
         /// </summary>
-        static GripBars.Bar Center(Mesh mesh, GripBars.Bar bar)
+        public static GripBars.Bar Center(Mesh mesh, GripBars.Bar bar)
         {
             if (mesh == null || !mesh.isReadable) return bar;
             var verts = mesh.vertices;

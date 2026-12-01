@@ -1,0 +1,19 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 17999963729e56040ab16e85bccca86b, type: 3}
+  m_Name: FireAssets
+  m_EditorClassIdentifier: Assembly-CSharp::Fragile.Fire.FireAssets
+  flame: {fileID: 2100000, guid: 0ab9b73ccd852024c82bd1e298bfca76, type: 2}
+  smoke: {fileID: 2100000, guid: 6d5b07a997a668f439680ab847c2190c, type: 2}
+  ember: {fileID: 2100000, guid: 1c136a9556afef04faeaa3b98a0efd2b, type: 2}
+  powder: {fileID: 2100000, guid: 10d360f9e397bff4ab62d1db962d5bdf, type: 2}
+  scorch: {fileID: 2100000, guid: aafc29e0aab8d4a4ea8722bb1b69ee48, type: 2}
