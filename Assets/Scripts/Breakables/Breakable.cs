@@ -63,7 +63,21 @@ namespace Fragile.Breakables
         [Tooltip("Vitesse des éclats : métal lourd < bois < céramique.")]
         [SerializeField] float m_Burst = 1f;
 
+        [Header("Mobilier attrapable (chaises)")]
+        [Tooltip("Lancé à la main, il casse au premier choc assez rapide (sol, mur, comptoir…). Tenu en main, chaque coup " +
+                 "à partir de cette même vitesse l'abîme (vitesse du geste, pas celle de la physique).")]
+        [SerializeField] bool m_BreakWhenThrown;
+        [Tooltip("Vitesse d'impact (m/s) à partir de laquelle l'objet lancé casse, ou tenu en main s'abîme.")]
+        [SerializeField] float m_ThrownBreakSpeed = 3.5f;
+        [Tooltip("Durée (s) après le lâcher pendant laquelle il est considéré comme lancé.")]
+        [SerializeField] float m_ThrownWindow = 4f;
+        [Tooltip("Vitesse minimale du geste au lâcher (m/s) pour qu'il compte comme un lancer. En dessous, l'objet est " +
+                 "simplement posé ou lâché : il tombe sans casser.")]
+        [SerializeField] float m_MinThrowSpeed = 2.5f;
+
         bool m_Broken;
+        UnityEngine.XR.Interaction.Toolkit.Interactables.XRBaseInteractable m_Grab;
+        float m_ReleasedAt = -100f;
 
         /// <summary>Un objet vient de casser (missions).</summary>
         public static event System.Action<Breakable> Broken;
@@ -93,7 +107,20 @@ namespace Fragile.Breakables
             // Préchargement : le son et un effet sont prêts avant le premier coup.
             if (m_BreakClip == null && s_SmashClip == null) s_SmashClip = SmashSynth.Create();
             BreakFx.Prewarm(m_FxPrefab, 2);
+            if (m_BreakWhenThrown && TryGetComponent(out m_Grab))
+                m_Grab.selectExited.AddListener(_ =>
+                {
+                    if (m_Grab.isSelected) return;   // l'autre main la tient encore
+                    // Lancé (geste franc) ou simplement lâché ?
+                    float release = m_Grab is Fragile.Grab.HandGripGrabInteractable hg ? hg.lastReleaseSpeed : m_MinThrowSpeed;
+                    m_ReleasedAt = release >= m_MinThrowSpeed ? Time.time : -100f;
+                });
         }
+
+        bool Held => m_Grab != null && m_Grab.isSelected;
+
+        /// <summary>Le choc vient du joueur lui-même (son corps, ses mains) : jamais de casse contre lui.</summary>
+        static bool FromPlayer(Collision c) => c.collider.GetComponentInParent<Unity.XR.CoreUtils.XROrigin>() != null;
 
         /// <summary>Choc trop faible pour abîmer : chute, renversement, coup de batte mou.</summary>
         void Knock(Collision c, float speed, bool byBreaker)
@@ -125,8 +152,30 @@ namespace Fragile.Breakables
 
             var breaker = c.rigidbody != null ? c.rigidbody.GetComponentInParent<Breaker>() : c.collider.GetComponentInParent<Breaker>();
             float speed = c.relativeVelocity.magnitude;
+            float anySpeed = m_BreakSpeedAny;
+            if (m_BreakWhenThrown && m_Grab != null && breaker == null)
+            {
+                if (FromPlayer(c)) return;
+                if (Held)
+                {
+                    // Tenu en main : la physique pousse l'objet pour rattraper la main (vitesse parfois énorme contre un
+                    // obstacle). On juge le coup à la vitesse réelle du geste.
+                    var point0 = c.contactCount > 0 ? c.GetContact(0).point : transform.position;
+                    float gesture = m_Grab is Fragile.Grab.HandGripGrabInteractable hg ? hg.GestureSpeedAt(point0) : -1f;
+                    if (gesture >= 0f) speed = Mathf.Min(speed, gesture);
+                    anySpeed = m_ThrownBreakSpeed;
+                }
+                else if (Time.time - m_ReleasedAt < m_ThrownWindow && speed >= m_ThrownBreakSpeed)
+                {
+                    // Lancé : il casse au premier choc franc.
+                    var p = c.contactCount > 0 ? c.GetContact(0).point : transform.position;
+                    float e = Mathf.InverseLerp(m_ThrownBreakSpeed, m_MaxImpactSpeed, speed);
+                    Break(p, -c.relativeVelocity.normalized, speed, Mathf.Max(e, 0.45f));
+                    return;
+                }
+            }
             bool hitByBreaker = breaker != null && speed * breaker.power >= m_BreakSpeedWithBreaker;
-            if (!hitByBreaker && speed < m_BreakSpeedAny) { Knock(c, speed, breaker != null); return; }
+            if (!hitByBreaker && speed < anySpeed) { Knock(c, speed, breaker != null); return; }
 
             float power = breaker != null ? speed * breaker.power : speed;
             var point = c.contactCount > 0 ? c.GetContact(0).point : transform.position;
@@ -135,7 +184,7 @@ namespace Fragile.Breakables
                 ? c.rigidbody.linearVelocity.normalized
                 : -c.relativeVelocity.normalized;
 
-            float minSpeed = hitByBreaker ? m_BreakSpeedWithBreaker : m_BreakSpeedAny;
+            float minSpeed = hitByBreaker ? m_BreakSpeedWithBreaker : anySpeed;
             float energy = Mathf.InverseLerp(minSpeed, m_MaxImpactSpeed, power);
             if (breaker != null) breaker.Haptics(energy);
 

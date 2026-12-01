@@ -83,6 +83,10 @@ namespace Fragile.Grab
         protected override void InitializeDynamicAttachPose(IXRSelectInteractor interactor, Transform dynamicAttachTransform)
         {
             var hand = FindHand(interactor);
+            // Objet à barres (chaise) : la première main prend la barre la plus proche d'elle ; la seconde main se place
+            // sur la même barre (la surface est partagée).
+            if (hand != null && m_Hands.Count == 0 && TryGetComponent<GripBars>(out var bars))
+                bars.Choose(interactor.GetAttachTransform(this).position);
             if (hand == null || !hand.TryBeginGrab(m_Surface, out Pose handInObject, out Pose handHomeWorld))
             {
                 base.InitializeDynamicAttachPose(interactor, dynamicAttachTransform);
@@ -183,8 +187,12 @@ namespace Fragile.Grab
             return true;
         }
 
+        /// <summary>Vitesse donnée par le geste au dernier lâcher (m/s ; 0 = simplement lâché, sans geste mesuré).</summary>
+        public float lastReleaseSpeed { get; private set; }
+
         protected override void OnSelectExiting(SelectExitEventArgs args)
         {
+            if (interactorsSelecting.Count == 1) lastReleaseSpeed = 0f;
             // Dernière main qui lâche : on fige la vitesse du geste avant que XRI ne restaure le Rigidbody.
             if (interactorsSelecting.Count == 1 && m_Samples.TryGetValue(args.interactorObject, out var list) &&
                 EstimateThrow(list, out var v, out var w, out var handPos) && TryGetComponent<Rigidbody>(out var rb))
@@ -194,13 +202,25 @@ namespace Fragile.Grab
                 m_ReleaseVelocity = Vector3.ClampMagnitude((v + Vector3.Cross(w, lever)) * m_ThrowBoost, m_MaxThrowSpeed);
                 m_ReleaseAngular = w;
                 m_HasRelease = true;
+                lastReleaseSpeed = m_ReleaseVelocity.magnitude;
             }
             m_Samples.Remove(args.interactorObject);
             base.OnSelectExiting(args);
         }
 
+        [Header("Mobilier")]
+        [Tooltip("Objet du décor posé immobile (Rigidbody cinématique, ex. une chaise) : une fois pris en main, il reste " +
+                 "libre au lâcher (il est lancé, tombe, roule) au lieu de se figer en l'air.")]
+        [SerializeField] bool m_FreeOnRelease;
+
         protected override void Detach()
         {
+            if (m_FreeOnRelease && TryGetComponent<Rigidbody>(out var body) && body.isKinematic)
+            {
+                body.isKinematic = false;
+                body.useGravity = true;
+                body.interpolation = RigidbodyInterpolation.Interpolate;
+            }
             if (!m_HasRelease || !throwOnDetach || !TryGetComponent<Rigidbody>(out var rb) || rb.isKinematic)
             {
                 base.Detach();

@@ -17,6 +17,10 @@ namespace Fragile.Grab
         [SerializeField] Transform m_Source;
         [Tooltip("Point de passage de l'axe dans le repère local, si la prise n'est pas centrée sur l'origine (ex. manche du ukulélé).")]
         [SerializeField] Vector3 m_AxisOffset;
+        [Tooltip("Barre (pied de chaise, accoudoir…) : seuls les sommets à moins de cette distance de l'axe, entre ses deux " +
+                 "bouts, sont mesurés. 0 = tout l'objet (bouteille, batte). Réglé par GripBars à chaque prise.")]
+        [SerializeField] float m_MaxRadius;
+        [SerializeField] float m_Length;
 
         [Header("Prise orientée (armes)")]
         [Tooltip("L'objet est toujours tenu de la même façon : sa direction de visée suit celle de la manette.")]
@@ -38,6 +42,19 @@ namespace Fragile.Grab
 
         public void SetLocalAxis(Vector3 axis) { m_LocalAxis = axis; m_Radius = null; }
 
+        /// <summary>
+        /// La prise se limite à une barre de l'objet, de <paramref name="from"/> à <paramref name="to"/> (repère local) :
+        /// seuls les sommets à moins de <paramref name="maxRadius"/> de son axe comptent (le pied, pas toute la chaise).
+        /// </summary>
+        public void SetBar(Vector3 from, Vector3 to, float maxRadius)
+        {
+            m_AxisOffset = from;
+            m_LocalAxis = to - from;
+            m_Length = m_LocalAxis.magnitude;
+            m_MaxRadius = maxRadius;
+            Build();
+        }
+
         /// <summary>Monde -> repère de la surface (axe sur Z).</summary>
         public Matrix4x4 worldToSurface => Matrix4x4.Rotate(ToZ) * Matrix4x4.Translate(-m_AxisOffset) * transform.worldToLocalMatrix;
 
@@ -52,7 +69,8 @@ namespace Fragile.Grab
         float m_ZMin, m_ZMax;
 
         public Vector3 axisOrigin => transform.TransformPoint(m_AxisOffset);
-        public Vector3 axis => transform.TransformDirection(m_LocalAxis).normalized;
+        // TransformVector (et non TransformDirection) : sur un objet étiré (tabouret), l'axe suit la vraie pente du pied.
+        public Vector3 axis => transform.TransformVector(m_LocalAxis).normalized;
 
         /// <summary>Objet auquel accrocher les mains qui tiennent cette surface (par défaut : celui-ci).</summary>
         public Transform handParent
@@ -75,9 +93,19 @@ namespace Fragile.Grab
                 foreach (var v in mf.sharedMesh.vertices)
                 {
                     var p = ToSurface(transform.InverseTransformPoint(mf.transform.TransformPoint(v)));
+                    if (m_MaxRadius > 0f && (p.x * p.x + p.y * p.y > m_MaxRadius * m_MaxRadius || p.z < 0f || p.z > m_Length))
+                        continue;   // hors de la barre
                     points.Add(p);
                     m_ZMin = Mathf.Min(m_ZMin, p.z); m_ZMax = Mathf.Max(m_ZMax, p.z);
                 }
+            }
+
+            if (points.Count == 0)
+            {
+                // Rien de mesurable (barre mal placée, maillage non lisible) : un manche fin, pour ne jamais casser la prise.
+                m_ZMin = 0f; m_ZMax = Mathf.Max(0.05f, m_Length);
+                points.Add(new Vector3(Mathf.Max(0.015f, m_MaxRadius * 0.5f), 0f, m_ZMin));
+                points.Add(new Vector3(Mathf.Max(0.015f, m_MaxRadius * 0.5f), 0f, m_ZMax));
             }
 
             m_Radius = new float[k_Bins];
