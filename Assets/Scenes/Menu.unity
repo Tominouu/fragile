@@ -367,6 +367,7 @@ MonoBehaviour:
   - {fileID: 708859048}
   m_Distance: 2.3
   m_RecenterAngle: 55
+  m_ReplayText: REJOUER
 --- !u!114 &83466836
 MonoBehaviour:
   m_ObjectHideFlags: 0

@@ -1,3 +1,4 @@
+using TMPro;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -8,6 +9,8 @@ namespace Fragile.UI
     /// (la croix la referme), QUIT ferme le jeu. Panneau construit par « Fragile > Construire le menu ».
     /// Le panneau se place face au regard du joueur dès que la tête est suivie, et revient doucement devant lui
     /// s'il sort de son champ de vision (le casque peut regarder n'importe où au lancement).
+    /// Fin du jeu : l'outro (TrailerOutro) revient sur ce menu avec <see cref="ShowReplay"/> ; PLAY GAME devient alors
+    /// REJOUER (même bouton, même action : la partie recommence depuis l'intro).
     /// </summary>
     public class MainMenu : MonoBehaviour
     {
@@ -21,6 +24,14 @@ namespace Fragile.UI
         [SerializeField] float m_Distance = 2.3f;
         [Tooltip("Au-delà de cet angle entre le regard et le panneau, celui-ci revient devant le joueur (°).")]
         [SerializeField] float m_RecenterAngle = 55f;
+        [Tooltip("Texte du bouton principal quand on revient de la fin du jeu.")]
+        [SerializeField] string m_ReplayText = "REJOUER";
+
+        /// <summary>Mis par la fin du jeu avant de charger le menu : le bouton principal affiche REJOUER.</summary>
+        public static bool ShowReplay;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetReplay() => ShowReplay = false;   // chaque lancement du jeu commence par PLAY GAME
 
         bool m_Loading, m_Placed;
         float m_OutOfView;
@@ -29,6 +40,12 @@ namespace Fragile.UI
         void Awake()
         {
             ShowCredits(false);
+            if (ShowReplay)
+            {
+                ShowReplay = false;   // une seule fois : un lancement suivant du menu affiche PLAY GAME
+                foreach (var t in GetComponentsInChildren<TMP_Text>(true))
+                    if (t.text == "PLAY GAME") t.text = m_ReplayText;
+            }
         }
 
         void LateUpdate()

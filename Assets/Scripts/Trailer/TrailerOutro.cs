@@ -19,7 +19,8 @@ namespace Fragile.Trailer
     /// reste libre à tout moment (aucune vue imposée : c'est inconfortable et déroutant en VR). Les bras retombent, le
     /// téléphone vibre dans la poche, la main droite le sort et le lève devant le regard : le « corps » suit la tête, donc
     /// le téléphone reste devant le joueur où qu'il regarde. L'écran joue son animation (<see cref="Video"/> ou
-    /// <see cref="Screen"/>) pendant <see cref="WatchDuration"/> secondes, puis fondu au noir et le jeu se termine.
+    /// <see cref="Screen"/>) pendant <see cref="WatchDuration"/> secondes, puis fondu au noir et retour au menu
+    /// (<see cref="EndScene"/>), qui propose REJOUER.
     ///
     /// Repère « corps » : x = droite, y = haut, z = devant, origine = les yeux du joueur ; il suit sa tête (position tout
     /// de suite, cap en douceur).
@@ -47,7 +48,10 @@ namespace Fragile.Trailer
         public VideoClip Video;
         /// <summary>Temps passé à regarder le téléphone avant le noir final (une vidéo plus longue est jouée en entier).</summary>
         public float WatchDuration = 8f;
-        /// <summary>Le jeu se ferme après le noir final.</summary>
+        /// <summary>Après le noir final, retour à cette scène (le menu, avec REJOUER à la place de PLAY GAME).
+        /// Vide ou absente du build : <see cref="QuitAtEnd"/> s'applique.</summary>
+        public string EndScene = "Menu";
+        /// <summary>Le jeu se ferme après le noir final (si <see cref="EndScene"/> n'est pas utilisée).</summary>
         public bool QuitAtEnd = true;
         /// <summary>Le joueur vient de perdre la main.</summary>
         public event Action Started;
@@ -312,6 +316,18 @@ namespace Fragile.Trailer
             Debug.Log("[Fragile] Outro terminée : fin du jeu.");
             Finished?.Invoke();
             yield return Wait(1f);
+            if (!string.IsNullOrEmpty(EndScene) && Application.CanStreamedLevelBeLoaded(EndScene))
+            {
+                // Écran de fin : le menu, bouton REJOUER. Le bar (et son son en pause) est déchargé sous le noir ;
+                // l'outro ne disparaît qu'ensuite (OnDestroy rétablit le son).
+                Fragile.UI.MainMenu.ShowReplay = true;
+                foreach (var d in FindObjectsByType<Fragile.Mice.BloodDecal>(FindObjectsInactive.Exclude))
+                    d.gameObject.SetActive(false);   // taches gardées d'une scène à l'autre : pas dans le menu ni la partie suivante
+                var load = UnityEngine.SceneManagement.SceneManager.LoadSceneAsync(EndScene);
+                while (load != null && !load.isDone) yield return null;
+                Destroy(gameObject);
+                yield break;
+            }
             if (!QuitAtEnd) yield break;   // reste sur le noir
 #if UNITY_EDITOR
             UnityEditor.EditorApplication.isPlaying = false;
